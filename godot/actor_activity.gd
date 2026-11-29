@@ -18,7 +18,8 @@ func _physics_process(delta: float) -> void:
 func refresh_views() -> void:
 	if is_instance_valid(game):
 		cameras.clear()
-		if is_instance_valid(game.camera): cameras.append(game.camera)
+		if is_instance_valid(game.camera):
+			cameras.append(game.camera.get_meta("redirected_scene_camera", game.camera))
 		var hud: Node = game.cockpit_hud
 		if is_instance_valid(hud):
 			for view: SubViewport in [hud.bottom_view, hud.monitor_bottom_view]:

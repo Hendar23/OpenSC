@@ -260,6 +260,7 @@ func _transition(next_stage: Stage) -> void:
 	var previous := stage
 	stage = next_stage
 	pilot.docking_in_progress = stage not in [Stage.IDLE,Stage.DOCKED]
+	if not pilot.docking_in_progress: pilot.set_meta("transit_tools", false)
 	elapsed = 0.0
 	if audio != null:
 		var door_stages := [Stage.OPEN, Stage.CLOSE, Stage.EXIT_OPEN, Stage.EXIT_CLOSE]
@@ -448,6 +449,7 @@ func _set_open(amount: float) -> void:
 
 func _restore_pilot() -> void:
 	pilot.docking_in_progress = false
+	pilot.set_meta("transit_tools", false)
 	pilot.collision_mask = saved_collision_mask
 	pilot.active = true
 	pilot.reveal_visual()

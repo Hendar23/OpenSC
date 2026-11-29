@@ -14,7 +14,7 @@ func _draw() -> void:
 	if not is_instance_valid(arsenal) or get_tree().paused: return
 	var weapons: Node3D = arsenal.weapons
 	var pilot: Node3D = weapons.pilot
-	if not pilot.active or not pilot.controls_enabled or pilot.dead or pilot.remote_controlled or weapons.current().get("id","") != "homers": return
+	if not preload("res://submarine_controller.gd").tools_allowed(pilot) or pilot.remote_controlled or weapons.current().get("id","") != "homers": return
 	var target: Node3D = arsenal.homing_target
 	if not is_instance_valid(target) or target.get("dead") == true: return
 	var camera: Camera3D = weapons.camera

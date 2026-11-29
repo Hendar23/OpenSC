@@ -7,11 +7,17 @@ uniform float bend : hint_range(0.0, 0.85) = 0.40;
 uniform float spread : hint_range(0.0, 1.0) = 0.85;
 uniform float thickness : hint_range(0.02, 0.40) = 0.045;
 uniform vec3 dome_radii;
+uniform bool night_vision = false;
+uniform float night_vision_daylight = 0.0;
+
+#include "res://night_vision.gdshaderinc"
 
 varying vec3 shell_point;
+varying mat3 dome_to_view;
 
 void vertex() {
 	shell_point = VERTEX;
+	dome_to_view = mat3(VIEW_MATRIX * MODEL_MATRIX);
 }
 
 vec2 project_ray(vec3 direction, mat4 projection) {
@@ -22,7 +28,6 @@ vec2 project_ray(vec3 direction, mat4 projection) {
 void fragment() {
 	const float acrylic_index = 1.49;
 	const float water_index = 1.33;
-	mat3 dome_to_view = mat3(VIEW_MATRIX * MODEL_MATRIX);
 	vec3 incident = normalize(transpose(dome_to_view) * -VIEW);
 	vec3 inner_normal = normalize(shell_point / (dome_radii * dome_radii));
 	vec3 in_acrylic = refract(incident, -inner_normal, 1.0 / acrylic_index);
@@ -45,5 +50,11 @@ void fragment() {
 	vec2 shift = project_ray(preview_ray, PROJECTION_MATRIX) - project_ray(-VIEW, PROJECTION_MATRIX);
 	vec2 source_uv = (SCREEN_UV + shift - vec2(0.5)) / overscan + vec2(0.5);
 	ALBEDO = textureLod(scene_color, source_uv, 0.0).rgb;
+	if (night_vision) {
+		ALBEDO = intensify(scene_color, ALBEDO, source_uv, SCREEN_UV, 1.0 / VIEWPORT_SIZE,
+			1.0 / overscan, night_vision_daylight, TIME, !OUTPUT_IS_SRGB);
+	}
+	// Keep this surface in the transparent pass so it depth-tests against the
+	// opaque cockpit hull and mounted instruments rather than covering them.
 	ALPHA = 1.0;
 }

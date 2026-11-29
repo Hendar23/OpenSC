@@ -28,8 +28,8 @@ void vertex() {
 }
 void fragment() {
 	if (osc_caustics_strength <= 0.0 || osc_sun_direction.y <= 0.01 || world_position.y > osc_water_height) discard;
-	if (is_plant && clamp_plant_texture) {
-		if (plant_albedo(UV).a < alpha_threshold) discard;
+	if (is_plant) {
+		if (has_texture && plant_albedo(UV).a < alpha_threshold) discard;
 	} else if (alpha_cutout && texture(alpha_texture,UV).a < alpha_threshold) discard;
 	float depth = max(0.0,osc_water_height - world_position.y);
 	vec2 projected = world_position.xz + osc_sun_direction.xz * depth / max(osc_sun_direction.y,0.2);

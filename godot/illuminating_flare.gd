@@ -41,6 +41,7 @@ func _physics_process(delta: float) -> void:
 	# The normal launcher's flare callback retires a flare once its draw/update
 	# stamp is stale. Preserve that distinction without frame-rate dependence.
 	var camera := get_viewport().get_camera_3d()
+	if camera != null: camera = camera.get_meta("redirected_scene_camera", camera)
 	if not stationary and age > 0.2 and camera != null:
 		var seen := not camera.is_position_behind(global_position) and camera.is_position_in_frustum(global_position)
 		invisible_time = 0.0 if seen else invisible_time+delta

@@ -23,6 +23,7 @@ var scene_filter_layer: CanvasLayer
 var brightness_material: ShaderMaterial
 var night_vision := false
 var night_vision_daylight := 0.0
+var screen_night_vision := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -42,10 +43,12 @@ func _ready() -> void:
 	get_window().size_changed.connect(_apply_resolution)
 	apply_rendering()
 
-func set_night_vision(enabled: bool, daylight: float = 0.0) -> void:
-	if night_vision != enabled:
-		night_vision = enabled
-		brightness_material.set_shader_parameter("night_vision", enabled)
+func set_night_vision(enabled: bool, daylight: float = 0.0, exterior_only := false) -> void:
+	night_vision = enabled
+	var screen_enabled := enabled and not exterior_only
+	if screen_night_vision != screen_enabled:
+		screen_night_vision = screen_enabled
+		brightness_material.set_shader_parameter("night_vision", screen_enabled)
 	if not is_equal_approx(night_vision_daylight, daylight):
 		night_vision_daylight = daylight
 		brightness_material.set_shader_parameter("night_vision_daylight", daylight)

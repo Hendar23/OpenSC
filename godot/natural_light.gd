@@ -134,8 +134,10 @@ func build(world: Node3D, progress: Callable = Callable(), resolution: int = 512
 	RenderingServer.global_shader_parameter_set("osc_natural_enabled",true)
 	configure({})
 
-func visibility(point: Vector3, fog: bool = false) -> float:
-	var light := 1.0 - smoothstep(float(settings.sun_depth),float(settings.sun_depth + settings.sun_falloff),maxf(0,surface - point.y))
+func visibility(point: Vector3, fog: bool = false, minimum_depth_light: float = 0.0) -> float:
+	var depth := maxf(0.0, surface - point.y)
+	var light := maxf(minimum_depth_light,
+		1.0 - smoothstep(float(settings.sun_depth), float(settings.sun_depth + settings.sun_falloff), depth))
 	if image == null: return light
 	var uv := Vector2((point.x - bounds.position.x) / bounds.size.x,(point.z - bounds.position.z) / bounds.size.z)
 	if uv.x < 0 or uv.y < 0 or uv.x > 1 or uv.y > 1: return light

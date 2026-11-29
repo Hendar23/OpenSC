@@ -361,10 +361,11 @@ func _random_drop(definition: Dictionary) -> void:
 			population += 3 if body is Thorium and body.shard == 0 else 1
 	if population + cost > int(definition.get("maximum_population",60)): return
 	if not is_instance_valid(view_camera): view_camera = get_viewport().get_camera_3d()
+	var active_camera: Camera3D = view_camera.get_meta("redirected_scene_camera", view_camera) if is_instance_valid(view_camera) else null
 	for attempt in range(40):
 		var point := _random_spawn_point(definition,false)
 		if point.is_empty(): continue
-		if is_instance_valid(view_camera) and (view_camera.is_position_in_frustum(point.position) or view_camera.is_position_in_frustum(point.floor)): continue
+		if is_instance_valid(active_camera) and (active_camera.is_position_in_frustum(point.position) or active_camera.is_position_in_frustum(point.floor)): continue
 		_spawn_at(definition,point.position)
 		return
 

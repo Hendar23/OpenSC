@@ -41,7 +41,7 @@ func _ready() -> void:
 	random.randomize()
 	daylight.hour = 12.0
 	view = Camera3D.new(); view.fov = 65; add_child(view)
-	view.cull_mask &= ~preload("res://first_person_cockpit.gd").RENDER_LAYER
+	view.cull_mask &= ~preload("res://perspex_cockpit.gd").RENDER_LAYER
 	hide()
 
 func setup(owner_game: Node3D) -> void:

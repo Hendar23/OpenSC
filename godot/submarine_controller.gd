@@ -14,7 +14,7 @@ var hull_rating := 100.0
 var radiation_rating := 0.0
 
 static func tools_allowed(body: Node3D) -> bool:
-	return not body.dead and not body.get_meta("diplomat_system_failure",false) and ((body.active and body.controls_enabled) or body.get_meta("launch_tools",false))
+	return not body.dead and not body.get_meta("diplomat_system_failure",false) and ((body.active and body.controls_enabled) or body.get_meta("transit_tools",false))
 
 func restore_health(capacity: float = 100.0, remaining: float = 100.0) -> void:
 	radiation_exposed = false

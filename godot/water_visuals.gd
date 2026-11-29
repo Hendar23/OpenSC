@@ -100,9 +100,6 @@ func attach(node: Node) -> void:
 					overlay.set_shader_parameter("alpha_cutout",source.albedo_texture != null)
 					overlay.set_shader_parameter("alpha_texture",source.albedo_texture)
 					overlay.set_shader_parameter("alpha_threshold",source.alpha_scissor_threshold)
-				if plant:
-					overlay.set_shader_parameter("alpha_cutout",original.get_shader_parameter("has_texture"))
-					overlay.set_shader_parameter("alpha_texture",original.get_shader_parameter("albedo_texture"))
 				overlay.next_pass = material.next_pass
 				var owners := [weakref(material)]
 				material.set_meta("caustics_owners",owners)

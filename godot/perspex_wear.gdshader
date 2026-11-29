@@ -4,6 +4,10 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabl
 uniform vec3 key_direction = vec3(-0.48, 0.73, -0.49);
 uniform float key_energy = 1.0;
 uniform float wear : hint_range(0.0, 8.0) = 1.0;
+uniform float mask_opacity : hint_range(0.0, 1.0) = 1.0;
+uniform float daylight_grime : hint_range(0.0, 2.0) = 1.0;
+uniform float daylight_level = 0.0;
+uniform float daylight_exposure = 0.0;
 uniform sampler2D wear_mask : hint_default_black, filter_linear_mipmap, repeat_disable;
 uniform bool reflection_ready = false;
 uniform float reflection_blend = 0.0;
@@ -85,11 +89,22 @@ void fragment() {
 	float scatter = pow(alignment, 12.0) * mix(0.33, 1.0, facing_key) * clamp(key_energy, 0.0, 1.5);
 	// Stay inside the circular outline baked into the source image.
 	vec2 wear_uv = vec2(0.5) + (UV - vec2(0.5)) * 0.88;
-	float wear_pattern = pow(texture(wear_mask, wear_uv).r, 1.35);
+	float mask_value = texture(wear_mask, wear_uv).r;
+	float wear_pattern = mask_opacity * pow(mask_value, 1.35);
 	float wear_level = wear_pattern * wear;
 	float roughness = clamp(wear_level, 0.0, 1.0);
 	float wear_light = wear_level * (0.025 * grazing + 0.30 * scatter);
 	wear_light += wear_pattern * max(wear - 2.0, 0.0) * 0.020;
+	if (daylight_level > 0.05 && daylight_grime > 0.0) {
+		// Let low sun catch the grime even before the direct light reaches its
+		// normal strength. Keep the highlight within the forward-scatter cone.
+		float light_angle = smoothstep(0.82, 0.97, alignment) * facing_key;
+		float dawn_light = smoothstep(0.05, 0.48, daylight_level);
+		float sunlight = daylight_exposure * max(dawn_light, clamp(key_energy, 0.0, 1.5));
+		float highlight = mask_opacity * wear * pow(max(mask_value - 1.0 / 255.0, 0.0), 0.75);
+		float sunlit_wear = 0.80 * daylight_grime * highlight * sunlight * light_angle;
+		wear_light += sunlit_wear / (1.0 + sunlit_wear);
+	}
 	float fresnel = 0.039 + 0.961 * pow(grazing, 5.0);
 	vec3 reflected = vec3(0.0);
 	if (reflection_ready) {

@@ -6,9 +6,11 @@ const Mods = preload("res://mod_registry.gd")
 const Display = preload("res://hud_display.gd")
 const Map = preload("res://hud_map.gd")
 const SideMonitors = preload("res://cockpit_side_monitors.gd")
+const COCKPIT_RENDER_LAYER := preload("res://perspex_cockpit.gd").RENDER_LAYER
 const HUD_WIDTH := 641.0
 const HUD_REFERENCE_SIZE := Vector2(1280.0, 720.0)
 const MODEL_PIXELS_PER_UNIT := 3
+const MOUNTED_MAP_RENDER_SCALE := 3
 const MOUNT_DEPTH := 0.075
 const MOUNT_REFERENCE_FOV := 75.0
 const MOUNT_UNITS_PER_PIXEL := 2.0 * MOUNT_DEPTH * tan(deg_to_rad(MOUNT_REFERENCE_FOV) * 0.5) / HUD_REFERENCE_SIZE.y
@@ -160,15 +162,15 @@ func _setup_bottom_camera(world: Node3D) -> void:
 	bottom_view = _create_feed_view("HUDCameraFeed", world.get_world_3d())
 	bottom_camera = Camera3D.new(); bottom_camera.name = "BottomCamera"
 	bottom_camera.near = 0.01; bottom_camera.fov = 65
-	bottom_camera.cull_mask &= ~(2 | preload("res://first_person_cockpit.gd").RENDER_LAYER) # Hull/tools/canopy stay out of auxiliary feeds.
+	bottom_camera.cull_mask &= ~(2 | COCKPIT_RENDER_LAYER) # Hull/tools/canopy stay out of auxiliary feeds.
 	bottom_view.add_child(bottom_camera); bottom_camera.current = true
 	rear_camera = Camera3D.new(); rear_camera.name = "RearCamera"
 	rear_camera.near = 0.01; rear_camera.fov = 65
-	rear_camera.cull_mask &= ~(2 | preload("res://first_person_cockpit.gd").RENDER_LAYER)
+	rear_camera.cull_mask &= ~(2 | COCKPIT_RENDER_LAYER)
 	bottom_view.add_child(rear_camera)
 	rov_camera = Camera3D.new(); rov_camera.name = "ROVCamera"
 	rov_camera.near = 0.01
-	rov_camera.cull_mask &= ~(preload("res://remote_vehicle.gd").RENDER_LAYER | preload("res://first_person_cockpit.gd").RENDER_LAYER)
+	rov_camera.cull_mask &= ~(preload("res://remote_vehicle.gd").RENDER_LAYER | COCKPIT_RENDER_LAYER)
 	bottom_view.add_child(rov_camera)
 	# A second viewport is needed only when the centre shows rear or ROV
 	# while the dedicated bottom monitor is also in view.
@@ -281,6 +283,7 @@ func set_enabled(index: int,show_panel: bool,animate: bool = true) -> void:
 	_refresh_views()
 
 func _layout() -> void:
+	if not is_inside_tree(): return
 	var viewport := get_viewport().get_visible_rect().size
 	var fit_scale := (viewport.x - 16.0) / HUD_WIDTH
 	# Preserve the previous 641-pixel HUD at 1280×720, proportionally sized
@@ -337,6 +340,7 @@ func _setup_mounted_instruments(cockpit: Node3D, neutral_eye: Vector3, render_la
 		panel.set_meta("rest_height", panel.position.y)
 		mounted_root.add_child(panel)
 		mounted_panels.append(panel)
+		var sprite: SubViewport
 		if model_view != null:
 			var bounds: AABB = model_view.get_meta("instrument_bounds")
 			var rest: Transform3D = model_view.get_meta("instrument_transform")
@@ -344,7 +348,14 @@ func _setup_mounted_instruments(cockpit: Node3D, neutral_eye: Vector3, render_la
 			var front_centre := Vector3(bounds.get_center().x, bounds.get_center().y, bounds.end.z)
 			var basis := Basis(Vector3.RIGHT, INSTRUMENT_TILT).scaled(Vector3.ONE * factor)
 			model_view.set_meta("mounted_transform", Transform3D(basis, -(basis * front_centre)) * rest)
-		mounted_sprites.append(null if model_view != null else _mount_sprite(panel, frame, render_layer))
+		elif DEFINITIONS[i].id == "map":
+			# Rasterize the small map labels at higher resolution before projecting the panel.
+			sprite = _mount_sprite(panel, frame, render_layer, MOUNT_UNITS_PER_PIXEL, MOUNTED_MAP_RENDER_SCALE)
+			sprite.size_2d_override = Vector2i(frame)
+			sprite.size_2d_override_stretch = true
+		else:
+			sprite = _mount_sprite(panel, frame, render_layer)
+		mounted_sprites.append(sprite)
 		row_x += frame.x + 6.0
 	side_monitors = SideMonitors.new()
 	mounted_root.add_child(side_monitors)
@@ -403,7 +414,8 @@ func _refresh_views() -> void:
 			if mounted_sprites[i] != null:
 				mounted_sprites[i].render_target_update_mode = SubViewport.UPDATE_ALWAYS if shown else SubViewport.UPDATE_DISABLED
 	if is_instance_valid(side_monitors):
-		side_monitors.refresh(get_viewport().get_camera_3d(), mounted and visible)
+		var active_viewport := get_viewport()
+		side_monitors.refresh(active_viewport.get_camera_3d() if active_viewport != null else null, mounted and visible)
 	if bottom_view != null: _refresh_camera_feed()
 	for i in range(displays.size()):
 		displays[i].set_process(visible and instruments[i].visible)
@@ -415,7 +427,9 @@ func _refresh_views() -> void:
 
 func _process(delta: float) -> void:
 	_refresh_views()
-	if bottom_view != null and bottom_view.render_target_update_mode != SubViewport.UPDATE_DISABLED: _update_bottom_camera()
+	var bottom_needed: bool = bottom_camera_enabled or (is_instance_valid(side_monitors) and bool(side_monitors.seen[1]))
+	if bottom_view != null and bottom_needed and (bottom_view.render_target_update_mode != SubViewport.UPDATE_DISABLED or monitor_bottom_view.render_target_update_mode != SubViewport.UPDATE_DISABLED):
+		_update_bottom_camera()
 	if rear_camera_enabled: _update_rear_camera()
 	_update_instrument_lighting(delta)
 	if pilot != null:

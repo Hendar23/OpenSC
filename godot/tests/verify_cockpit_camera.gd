@@ -101,11 +101,19 @@ func _run() -> void:
 	check(game.docking.stage == game.Docking.Stage.ALIGN and cockpit_follows_pilot(game,true),"Docking begins in the selected cockpit view")
 	game.equipment.support_tools._physics_process(0.04)
 	check(not game.equipment.support_tools.pod_enabled and not game.equipment.mounted[3].enabled,"Docking recalls the Escape Pod and clears its equipment state")
-	check(not game.first_person_crosshair._enabled(),"Weapons crosshair is hidden during automatic docking")
+	check(game.first_person_crosshair._enabled(),"First-person aiming remains available during automatic docking")
 	game._unhandled_input(button)
 	check(not game.first_person and game.docking.cinematic_camera.is_equal_approx(game.camera.global_position),"Controller Y selects the fixed exterior camera during docking")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	var distant_view: Vector3 = game.camera.global_position
+	game._unhandled_input(wheel)
+	check(game.camera.global_position.distance_to(game.pilot.global_position) < distant_view.distance_to(game.pilot.global_position),
+		"Wheel zoom moves the exterior camera during docking")
 	game._unhandled_input(key)
 	check(cockpit_follows_pilot(game,true) and game.docking.stage == game.Docking.Stage.ALIGN,"Keyboard V restores cockpit view without interrupting docking")
+	verify_transit_camera_controls(game)
 	var toggle_key := InputEventKey.new(); toggle_key.pressed = true; toggle_key.keycode = KEY_L
 	root.push_input(toggle_key)
 	check(not game.equipment.lamp.visible,"L turns off the Deep-Sea Lights during docking")
@@ -124,23 +132,35 @@ func _run() -> void:
 	check(not game.front_end.player_graphics.night_vision and game.equipment.lamp.is_visible_in_tree(),"Controller B disables Night Vision independently of the lights during docking")
 	root.push_input(next_equipment)
 	root.push_input(toggle_button)
-	check(game.equipment.current().id == "magnet" and not game.equipment.current().enabled,"Automatic docking still blocks activating the magnet")
+	check(game.equipment.current().id == "magnet" and game.equipment.magnet.enabled,"The magnet can deploy during docking")
+	root.push_input(toggle_button)
+	Input.action_press("weapon_fire")
+	game.weapons._physics_process(0.0)
+	check(game.weapons.firing and not game.pilot.controls_enabled,"Weapons fire during docking while manual movement stays locked")
+	Input.action_release("weapon_fire")
+	game.weapons._physics_process(0.0)
 	var approach_follows := true
 	var captured_descent := false
+	var checked_descent := false
 	for frame in range(1000):
 		game.docking._physics_process(0.1)
 		game._process(0)
 		if game.docking.stage == game.Docking.Stage.DOCKED: break
 		approach_follows = approach_follows and cockpit_follows_pilot(game)
+		if not checked_descent and game.docking.stage == game.Docking.Stage.DESCEND:
+			checked_descent = true
+			verify_transit_camera_controls(game)
 		if (native and not captured_descent and game.docking.stage == game.Docking.Stage.DESCEND
 			and game.docking.elapsed > float(game.docking.travel_profile.duration) * 0.5):
 			await RenderingServer.frame_post_draw
 			captured_descent = root.get_texture().get_image().save_png(storage.root_override.path_join("cockpit-descent.png")) == OK
 	check(approach_follows,"Cockpit camera follows the submarine through the entire approach and descent")
+	check(checked_descent,"Camera controls were tested during actual descent")
 	if native: check(captured_descent,"The cockpit view renders during descent")
 	check(game.docking.stage == game.Docking.Stage.DOCKED and game.dock_interface.visible and game.game_dock.view.active,"Docking still opens the city interface with its live exterior view")
 	game._dock_ui_action("launch",{})
 	check(game.docking.stage == game.Docking.Stage.EXIT_OPEN and cockpit_follows_pilot(game,true),"Undocking begins in the selected cockpit view")
+	verify_transit_camera_controls(game)
 	root.push_input(toggle_button)
 	check(game.equipment.current().enabled and game.equipment.magnet.enabled,"First B press deploys the magnet immediately at launch, before another physics tick")
 	root.push_input(toggle_button)
@@ -183,3 +203,69 @@ func _run() -> void:
 	game.queue_free(); await process_frame
 	print("Cockpit camera and exploration: %d checks, %d failures" % [checks,failures])
 	quit(1 if failures else 0)
+
+
+func verify_transit_camera_controls(game: Node3D) -> void:
+	var stage: int = game.docking.stage
+	var pose: Transform3D = game.pilot.global_transform
+	var hud = game.cockpit_hud
+	var menu = game.front_end.gameplay_menu
+	menu.cockpit_3d_enabled = true
+	game._update_follow_camera(0.0, true)
+	var mouse := InputEventMouseButton.new()
+	mouse.button_index = MOUSE_BUTTON_RIGHT
+	mouse.pressed = true
+	game._input(mouse)
+	var motion := InputEventMouseMotion.new()
+	motion.screen_relative = Vector2(40, 20)
+	game._input(motion)
+	game._update_follow_camera(0.0, true)
+	check(game.game_camera.mouse_freelook and not game.camera.global_basis.is_equal_approx(pose.basis),
+		"Mouse freelook works in transit stage %d" % stage)
+	mouse.pressed = false
+	game._input(mouse)
+	var stick := InputEventJoypadMotion.new()
+	stick.device = 7
+	stick.axis = JOY_AXIS_RIGHT_X
+	stick.axis_value = 1.0
+	game._input(stick)
+	game._update_follow_camera(0.6, true)
+	hud._refresh_views()
+	check(game.game_camera.horizontal_look_device == 7 and hud.side_monitors.seen[1],
+		"Thumbstick pan reveals the side monitor in transit stage %d" % stage)
+	var press := InputEventJoypadButton.new()
+	press.device = 7
+	press.button_index = JOY_BUTTON_RIGHT_STICK
+	press.pressed = true
+	game._input(press)
+	game._update_follow_camera(0.0, true)
+	check(game.game_camera.stick_freelook_device < 0 and game.camera.global_basis.is_equal_approx(pose.basis),
+		"Stick press centres the camera with freelook still off in transit stage %d" % stage)
+	game._input(press)
+	check(game.game_camera.stick_freelook_device == 7, "Centred stick press enables freelook in transit stage %d" % stage)
+	game._input(press)
+	var bindings = preload("res://input_bindings.gd")
+	press.button_index = JOY_BUTTON_RIGHT_SHOULDER
+	bindings.track_event(press)
+	var chord := InputEventJoypadButton.new()
+	chord.device = press.device
+	chord.pressed = true
+	chord.button_index = JOY_BUTTON_Y
+	game._unhandled_input(chord)
+	check(hud.bottom_camera_enabled and hud.bottom_view.get_camera_3d() == hud.bottom_camera,
+		"Bottom camera chord works in transit stage %d" % stage)
+	chord.button_index = JOY_BUTTON_B
+	game._unhandled_input(chord)
+	check(hud.rear_camera_enabled and hud.bottom_view.get_camera_3d() == hud.rear_camera,
+		"Rear camera chord works in transit stage %d" % stage)
+	press.pressed = false
+	bindings.track_event(press)
+	hud.set_rear_camera_enabled(false)
+	game._update_mouse_pointer()
+	check(game.photo_mode.enter(), "Photo camera opens in transit stage %d" % stage)
+	if game.photo_mode.active: game.photo_mode.leave()
+	game.game_input._update_pilot_controls()
+	check(game.docking.stage == stage and game.pilot.global_transform.is_equal_approx(pose) and not game.pilot.controls_enabled,
+		"Camera controls leave movement with the docking controller in stage %d" % stage)
+	menu.cockpit_3d_enabled = false
+	game._update_follow_camera(0.0, true)

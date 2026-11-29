@@ -329,7 +329,12 @@ func _setup_actors(folder: String) -> void:
 	game._update_docking_radius()
 	if game.wildlife != null: game.wildlife.player = game.pilot
 	game.object_population.player = game.pilot
-	game.docking.docking_started.connect(func() -> void: game.events.city_docking_started.emit(int(game.docking.current.node.get_meta("city_id"))))
+	game.docking.docking_started.connect(func() -> void:
+		game.game_camera.docking_zoom = 1.0
+		if game.equipment.support_tools.pod_enabled: game.equipment.support_tools._recall_pod()
+		game.events.city_docking_started.emit(int(game.docking.current.node.get_meta("city_id")))
+	)
+	game.docking.about_to_launch.connect(func() -> void: game.game_camera.docking_zoom = 1.0)
 	game.docking.docked.connect(game._reset_docked_wildlife)
 	game.docking.about_to_launch.connect(game._autosave_docked)
 	game.docking.docked.connect(func() -> void: game.events.city_docked.emit(int(game.docking.current.node.get_meta("city_id"))))

@@ -60,13 +60,8 @@ func _process(delta: float) -> void:
 
 func _update_night_vision() -> void:
 	var enabled: bool = (
-		game.pilot_mode and not game.world_loading and not game.loading_save
-		and not game.get_tree().paused and not game.front_end.menu_layer.visible and not game.map_open
-		and (game.fmv == null or not game.fmv.active)
-		and game.docking != null and game.docking.stage != Docking.Stage.DOCKED
-		and is_instance_valid(game.pilot) and not game.pilot.dead
+		game.game_camera.piloting_view_active()
 		and is_instance_valid(game.equipment) and game.equipment.night_vision_enabled()
-		and game.get_viewport().get_camera_3d() == game.camera
 	)
 	game.game_lighting.update_night_vision(game.camera, enabled)
 
@@ -76,6 +71,7 @@ func _request_docking() -> void:
 	if launching and is_instance_valid(game.submarine_traffic): game.submarine_traffic.clear_player_exit(game.docking.current)
 	if game.docking.request_docking():
 		if launching:
+			game.game_dock.view.close(game)
 			if game.first_person: game._update_follow_camera(0.0,true)
 			else: game.game_camera.update_cinematic_camera()
 		elif game.first_person:

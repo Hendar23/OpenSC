@@ -12,6 +12,9 @@ var screens: Array[SubViewport] = []
 var eye: Vector3
 var face_sizes: Array[Vector2] = []
 var seen: Array[bool] = [false, false]
+var last_layout_size := Vector2.ZERO
+var last_layout_fov := -1.0
+var last_keep_aspect := -1
 
 
 func setup(hud: Node, neutral_eye: Vector3, render_layer: int) -> void:
@@ -67,6 +70,7 @@ func _mount_model(panel: Node3D, source: SubViewport, picture: Texture2D, render
 	var front := Vector3(bounds.get_center().x, bounds.get_center().y, bounds.end.z)
 	model.transform = Transform3D(normalizer, -(normalizer * front)) * rest
 	var screen: MeshInstance3D = model.get_node(original.get_path_to(source.get_meta("instrument_screen")))
+	# Shallow duplicate keeps the shared world-space crt_glass next_pass shader.
 	var material := screen.material_override.duplicate() as StandardMaterial3D
 	material.albedo_texture = picture
 	material.emission_texture = picture
@@ -79,6 +83,12 @@ func _mount_model(panel: Node3D, source: SubViewport, picture: Texture2D, render
 
 
 func layout(viewport_size: Vector2, camera: Camera3D) -> void:
+	if camera == null or viewport_size.x <= 0.0 or viewport_size.y <= 0.0: return
+	if viewport_size == last_layout_size and is_equal_approx(camera.fov, last_layout_fov) and camera.keep_aspect == last_keep_aspect:
+		return
+	last_layout_size = viewport_size
+	last_layout_fov = camera.fov
+	last_keep_aspect = camera.keep_aspect
 	var half_fov := deg_to_rad(camera.fov * 0.5)
 	if camera.keep_aspect == Camera3D.KEEP_HEIGHT:
 		half_fov = atan(tan(half_fov) * viewport_size.aspect())
@@ -91,7 +101,9 @@ func layout(viewport_size: Vector2, camera: Camera3D) -> void:
 
 func refresh(camera: Camera3D, active: bool) -> void:
 	var planes: Array[Plane] = []
-	if active and is_instance_valid(camera): planes = camera.get_frustum()
+	if active and is_instance_valid(camera):
+		layout(camera.get_viewport().get_visible_rect().size, camera)
+		planes = camera.get_frustum()
 	for index in range(2):
 		var panel := panels[index]
 		var in_view := not planes.is_empty() and _intersects_frustum(panel, face_sizes[index], planes)

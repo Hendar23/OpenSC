@@ -22,15 +22,9 @@ func _physics_process(_delta: float) -> void:
 	on_target = _enabled() and _lined_up()
 
 func _enabled() -> bool:
-	if not is_instance_valid(game.pilot) or not game.pilot_mode or not game.first_person: return false
-	if not game.front_end.gameplay_menu.crosshair_enabled or game.pilot.dead or game.pilot.remote_controlled: return false
-	if game.world_loading or game.loading_save or game.get_tree().paused: return false
-	if game.map_open or game.developer_ui_visible or game.dock_interface_active: return false
-	if game.docking == null or game.docking.stage != game.Docking.Stage.IDLE: return false
-	if game.loading_canvas.visible or game.front_end.menu_layer.visible: return false
-	if game.photo_mode != null and game.photo_mode.active: return false
-	if game.fmv != null and game.fmv.active: return false
-	return game.camera.current
+	if not game.first_person or not game.front_end.gameplay_menu.crosshair_enabled: return false
+	if game.developer_ui_visible or game.loading_canvas.visible: return false
+	return game.game_camera.piloting_view_active() and not game.pilot.remote_controlled
 
 func _lined_up() -> bool:
 	var weapons: Node3D = game.weapons

@@ -16,13 +16,17 @@ func _input(event: InputEvent) -> void:
 		var active_device: int = camera.stick_freelook_device
 		var device := _freelook_controller(event, active_device)
 		if device >= 0 and (active_device < 0 or active_device == device):
-			camera.set_stick_freelook(-1 if active_device == device else device)
+			var next_device := active_device
+			if camera.look_angles.is_zero_approx():
+				next_device = -1 if active_device == device else device
+			camera.set_stick_freelook(next_device)
+			camera.look_angles = Vector2.ZERO
 			game.get_viewport().set_input_as_handled(); return
 	if event is InputEventJoypadMotion:
 		if event.device == camera.stick_freelook_device and event.axis in [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]:
 			game.get_viewport().set_input_as_handled(); return
 		if event.axis == JOY_AXIS_RIGHT_X and camera.stick_freelook_device < 0 and not Bindings.capture_active \
-				and camera.can_freelook() and not Bindings.pressed(event, "camera_toggle"):
+				and camera.can_freelook() and not Bindings.axis_bound(JOY_AXIS_RIGHT_X) and not Bindings.pressed(event, "camera_toggle"):
 			camera.set_horizontal_look(event.device, event.axis_value)
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed and camera.can_freelook():
@@ -69,7 +73,7 @@ func _freelook_controller(event: InputEvent, active: int) -> int:
 func _unhandled_input(event: InputEvent) -> void:
 	if game.get_tree().paused or not game.pilot_mode or game.world_loading or game.loading_save or game.map_open or (game.dock_interface != null and game.dock_interface.visible): return
 	if game.pilot.dead: return
-	if not game.developer_ui_visible and game.docking.stage == Docking.Stage.IDLE:
+	if not game.developer_ui_visible and game.docking.stage != Docking.Stage.DOCKED:
 		if Bindings.pressed(event,"rear_camera_toggle") and game.cockpit_hud != null:
 			game.cockpit_hud.set_rear_camera_enabled(not game.cockpit_hud.rear_camera_enabled)
 			game.get_viewport().set_input_as_handled(); return
@@ -94,14 +98,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif Bindings.pressed(event,"equipment_next"): game.equipment.cycle(1)
 		elif Bindings.pressed(event,"equipment_toggle"):
 			var in_transit: bool = game.docking.stage != Docking.Stage.IDLE
-			var selected_id: String = game.equipment.current().get("id", "")
-			var can_toggle: bool
-			if in_transit:
-				can_toggle = selected_id in ["deep_sea_lights", "night_vision"] or game.docking.is_undocking()
-			else:
-				can_toggle = not Bindings.pressed(event,"dock_decline") or game.docking.nearby.is_empty()
-			if can_toggle:
-				# An input event can arrive before the physics tick updates launch permissions.
+			if in_transit or not Bindings.pressed(event,"dock_decline") or game.docking.nearby.is_empty():
+				# An input event can arrive before the physics tick updates transit permissions.
 				_update_pilot_controls()
 				game.equipment.toggle_selected()
 	if Bindings.pressed(event,"dock_accept"):
@@ -114,8 +112,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed:
 		if game.developer_ui_visible and game.developer_menu.get_global_rect().has_point(game.get_viewport().get_mouse_position()): return
 		var distance := float(game.pilot.movement.settings.camera_distance)
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP: game.tuning_panel.set_camera_distance(distance * 0.9)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: game.tuning_panel.set_camera_distance(distance * 1.1)
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var factor := 0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1
+			game.tuning_panel.set_camera_distance(distance * factor)
+			if not game.first_person and game.docking.stage != Docking.Stage.DOCKED and game.docking.camera_frozen():
+				game.game_camera.zoom_docking_camera(factor)
 
 func _physics_process(_delta: float) -> void:
 	_update_pilot_controls()
@@ -130,7 +131,7 @@ func _update_pilot_controls() -> void:
 		over_ui = over_ui or game.sound_panel.get_global_rect().has_point(pointer)
 	var tools_ready: bool = game.pilot_mode and not game.pilot.dead and not game.map_open and not game.world_loading and not game.loading_save and not game.developer_ui_visible and not over_ui and not game.folder_dialog.visible and not game.export_all_dialog.visible and not game.mod_panel.visible and not game.tuning_panel.export_dialog.visible and (game.sound_panel == null or not game.sound_panel.export_dialog.visible)
 	game.pilot.controls_enabled = tools_ready and (game.docking == null or game.docking.stage == Docking.Stage.IDLE)
-	game.pilot.set_meta("launch_tools",tools_ready and game.docking != null and game.docking.is_undocking())
+	game.pilot.set_meta("transit_tools",tools_ready and game.docking != null and game.docking.stage not in [Docking.Stage.IDLE, Docking.Stage.DOCKED])
 	game.pilot.remote_controlled = game.equipment != null and game.equipment.support_tools != null and is_instance_valid(game.equipment.support_tools.rover) and game.equipment.support_tools.rover.deployed
 
 func _joy_connection_changed(device: int, connected: bool) -> void:

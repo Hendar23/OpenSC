@@ -32,6 +32,9 @@ func _run() -> void:
 	check(natural.visibility(Vector3(-2,0,0)) < 0.01,"Roof blocks ambient light beneath it")
 	natural.configure({"sun_depth":5.0,"sun_falloff":3.0})
 	check(natural.visibility(Vector3(2,1,0)) == 0,"Depth falloff reaches complete darkness")
+	check(is_equal_approx(natural.visibility(Vector3(2,1,0), false, 0.22), 0.22)
+		and natural.visibility(Vector3(-2,0,0), false, 0.22) < 0.01,
+		"A depth light floor retains faint outdoor light and respects shelter")
 	check(natural.visibility(Vector3(2,4,0)) > 0 and natural.visibility(Vector3(2,4,0)) < 1,"Depth fade transitions gradually")
 	if DisplayServer.get_name() != "headless":
 		natural.configure({"sun_depth":20.0,"sun_falloff":5.0})

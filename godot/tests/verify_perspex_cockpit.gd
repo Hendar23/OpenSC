@@ -127,8 +127,25 @@ func run() -> void:
 		matches_authored = matches_authored and (game.cockpit_tuning[key] == value if value is bool
 			else is_equal_approx(game.cockpit_tuning[key], float(value)))
 	check(matches_authored, "Cockpit starts with the current authored tuning")
-	check(game.developer_tabs.find_child("Cockpit", false, false) != null and game.cockpit_controls.size() == 8,
+	check(game.developer_tabs.find_child("Cockpit", false, false) != null
+		and game.cockpit_controls.size() == Cockpit.DEFAULTS.size(),
 		"Glass and seat tuning have their own F1 tab")
+	var mask_opacity: HSlider = game.cockpit_controls["mask_opacity"]
+	var authored_opacity := mask_opacity.value
+	var wear: float = cockpit.glass.get_shader_parameter("wear")
+	mask_opacity.value = 0.45
+	check(is_equal_approx(cockpit.glass.get_shader_parameter("mask_opacity"), 0.45)
+		and is_equal_approx(game._view_settings()["cockpit_mask_opacity"], 0.45)
+		and is_equal_approx(cockpit.glass.get_shader_parameter("wear"), wear),
+		"Mask opacity updates the glass and saves separately from wear strength")
+	mask_opacity.value = authored_opacity
+	var daylight_grime: HSlider = game.cockpit_controls["daylight_grime"]
+	var authored_daylight_grime := daylight_grime.value
+	daylight_grime.value = 1.7
+	check(is_equal_approx(cockpit.glass.get_shader_parameter("daylight_grime"), 1.7)
+		and is_equal_approx(game._view_settings()["cockpit_daylight_grime"], 1.7),
+		"Daylight grime highlights update the glass and save with cockpit tuning")
+	daylight_grime.value = authored_daylight_grime
 	game._set_camera_mode(false)
 	var third_person_layout := hud_rects(hud)
 	check(third_person_layout.size() == 5, "Third person displays all five instruments")
@@ -137,6 +154,16 @@ func run() -> void:
 	await verify_side_monitors(game, native)
 	check(cockpit.visible and not hud.holder.visible and hud.mounted_panels.size() == 5,
 		"First person renders five fixed cockpit mounts")
+	var previous_hour: float = game.day_night.hour
+	game.day_night.hour = 6.0
+	game._update_daylight()
+	cockpit._process(0.0)
+	check(is_zero_approx(cockpit.glass.get_shader_parameter("key_energy"))
+		and cockpit.glass.get_shader_parameter("daylight_level") > 0.0,
+		"Cockpit grime can catch sunrise before the direct sun reaches normal strength")
+	game.day_night.hour = previous_hour
+	game._update_daylight()
+	cockpit._process(0.0)
 	var mounts := mounted_poses(hud)
 	var original_eye: Transform3D = cockpit.global_transform.affine_inverse() * game.camera.global_transform
 	var neutral_projection := mounted_centres(hud, game.camera)
@@ -160,6 +187,11 @@ func run() -> void:
 	else:
 		check(hud.mounted_sprites.size() == 5 and hud.displays[2].get_parent() == hud.mounted_sprites[2],
 			"Stock instruments retain their live sprite artwork at the same mounts")
+		var map_sprite: SubViewport = hud.mounted_sprites[2]
+		var map_frame := Vector2i(hud.displays[2].size)
+		check(map_sprite.size == map_frame * 3 and map_sprite.size_2d_override == map_frame
+			and map_sprite.size_2d_override_stretch,
+			"The mounted minimap renders at triple resolution with its original HUD layout")
 	verify_replay_registration(game)
 	check(game.camera.position.is_finite() and game.camera.global_position.is_equal_approx(game.pilot.global_transform * cockpit.eye_position()),
 		"Camera uses the approved position relative to the hull")
@@ -168,11 +200,17 @@ func run() -> void:
 	if native:
 		check(cockpit.redirected and cockpit.source_camera.cull_mask & Cockpit.RENDER_LAYER == 0,
 			"Wide refraction view captures the world without the foreground cockpit")
+		var activity: Node = game.world_root.get_node("ActorActivity")
+		activity.refresh_views()
+		check(game.camera.get_meta("redirected_scene_camera") == cockpit.source_camera and cockpit.source_camera in activity.cameras,
+			"World visibility uses the overscanned refraction camera while redirected")
 		check(cockpit.source_view.canvas_cull_mask == 0 and hud.mounted_root.get_viewport() == game.camera.get_viewport() and hud.mounted_root.visible,
 			"Refraction samples the scene without the shared HUD canvas")
 		await capture("forward")
 		await verify_mounted_image(game, third_person_layout)
 		await verify_moving_cockpit(game)
+		await verify_live_map_updates(game)
+		await verify_exterior_night_vision(game)
 	var seat_settings := {"sideways": 0.30, "height": -0.20, "forward": 0.50}
 	for key in seat_settings:
 		game.cockpit_controls[key].value = seat_settings[key]
@@ -429,6 +467,26 @@ func verify_stick_freelook(game: Node3D) -> void:
 	game.cockpit_hud._refresh_views()
 	check(game.camera.global_transform.is_equal_approx(held_view) and game.cockpit_hud.side_monitors.seen[1]
 		and game.pilot.freelook_device < 0, "Releasing horizontal input holds the view without taking over vertical thrust")
+	var right_mouse := InputEventMouseButton.new()
+	right_mouse.button_index = MOUSE_BUTTON_RIGHT
+	right_mouse.pressed = true
+	game._input(right_mouse)
+	right_mouse.pressed = false
+	game._input(right_mouse)
+	game._update_follow_camera(2.0, true)
+	check(not game.game_camera.freelook and game.game_camera.look_angles.is_zero_approx(),
+		"Releasing right-mouse freelook clears any held horizontal stick angle and recentres")
+	var bindings := preload("res://input_bindings.gd")
+	var previous_turn_slot: Variant = bindings.bindings["turn_right"][1]
+	bindings.set_binding("turn_right", 1, {"kind": "axis", "axis": JOY_AXIS_RIGHT_X, "sign": 1})
+	pan.axis_value = 1.0
+	game._input(pan)
+	game._update_follow_camera(0.5, true)
+	check(not game.game_camera.freelook and game.game_camera.look_angles.is_zero_approx(),
+		"Custom-binding Right Stick X suppresses automatic horizontal head panning")
+	pan.axis_value = 0.0
+	game._input(pan)
+	bindings.set_binding("turn_right", 1, previous_turn_slot)
 	game.front_end.gameplay_menu.cockpit_3d_enabled = false
 	pan.axis_value = 1.0
 	game._input(pan)
@@ -441,10 +499,23 @@ func verify_stick_freelook(game: Node3D) -> void:
 	button.device = 7
 	button.button_index = JOY_BUTTON_RIGHT_STICK
 	button.pressed = true
+	var before: Transform3D = game.camera.global_transform
+	game._input(pan)
+	game._update_follow_camera(0.5, true)
+	pan.axis_value = 0.0
+	game._input(pan)
+	game._input(button)
+	game._update_follow_camera(0.0, true)
+	check(not game.game_camera.freelook and game.pilot.freelook_device < 0
+		and game.camera.global_transform.is_equal_approx(before),
+		"Clicking from a held side view centres the camera with stick freelook still off")
+	button.pressed = false
+	game._input(button)
+	button.pressed = true
 	game._input(button)
 	check(game.game_camera.freelook and game.pilot.freelook_device == button.device
 		and not game.game_camera.mouse_freelook and game._desired_mouse_mode() != Input.MOUSE_MODE_CAPTURED,
-		"The first right-stick click enables freelook without capturing the mouse")
+		"Clicking from centre enables stick freelook without capturing the mouse")
 	button.pressed = false
 	game._input(button)
 	check(game.game_camera.freelook and game.pilot.freelook_device == button.device,
@@ -455,7 +526,6 @@ func verify_stick_freelook(game: Node3D) -> void:
 	motion.axis_value = -0.75
 	Input.parse_input_event(motion)
 	Input.flush_buffered_events()
-	var before: Transform3D = game.camera.global_transform
 	var mounts := mounted_poses(game.cockpit_hud)
 	game._update_follow_camera(0.2, true)
 	check(game.camera.global_position.is_equal_approx(before.origin) and not game.camera.global_basis.is_equal_approx(before.basis)
@@ -473,15 +543,30 @@ func verify_stick_freelook(game: Node3D) -> void:
 	key = key.duplicate() as InputEventKey
 	key.pressed = false
 	Input.parse_input_event(key)
+	motion = motion.duplicate() as InputEventJoypadMotion
+	motion.axis_value = 0.0
+	Input.parse_input_event(motion)
+	Input.flush_buffered_events()
 	button.pressed = true
 	game._input(button)
-	game._update_follow_camera(1.0, true)
-	check(not game.game_camera.freelook and game.pilot.freelook_device < 0
-		and game.camera.global_transform.is_equal_approx(before) and PilotInput.read().y > 0.5,
-		"The next click recenters the view and restores ordinary stick controls")
+	game._update_follow_camera(0.2, true)
+	check(game.game_camera.freelook and game.pilot.freelook_device == button.device
+		and game.camera.global_transform.is_equal_approx(before),
+		"Clicking from an off-centre freelook angle centres the view and keeps freelook on")
 	button.pressed = false
 	game._input(button)
-	check(not game.game_camera.freelook, "Releasing the button after the second click leaves freelook off")
+	button.pressed = true
+	game._input(button)
+	motion = motion.duplicate() as InputEventJoypadMotion
+	motion.axis_value = -0.75
+	Input.parse_input_event(motion)
+	Input.flush_buffered_events()
+	check(not game.game_camera.freelook and game.pilot.freelook_device < 0
+		and game.camera.global_transform.is_equal_approx(before) and PilotInput.read().y > 0.5,
+		"Clicking from centre turns freelook off and restores ordinary stick controls")
+	button.pressed = false
+	game._input(button)
+	check(not game.game_camera.freelook, "Releasing the button leaves freelook off")
 	motion = motion.duplicate() as InputEventJoypadMotion
 	motion.axis_value = 0.0
 	Input.parse_input_event(motion)
@@ -570,6 +655,89 @@ func verify_moving_cockpit(game: Node3D) -> void:
 	driver.free()
 	game.pilot.reset_physics_interpolation()
 	game._update_follow_camera(0.0, true)
+
+
+func verify_exterior_night_vision(game: Node3D) -> void:
+	var cockpit: Node3D = game.perspex_cockpit
+	var graphics: Node = game.front_end.player_graphics
+	var bend_control: Range = game.cockpit_controls["bend"]
+	var bend := bend_control.value
+	var installed: Array = game.equipment.mounted.map(func(item: Dictionary) -> String: return item.id)
+	game.equipment.set_installed(installed + ["night_vision"])
+	var goggles: Dictionary = game.equipment.mounted.back()
+	game.set_process(false)
+	game.game_runtime._update_night_vision()
+	await capture("nvg-off")
+	goggles.enabled = true
+	game.game_runtime._update_night_vision()
+	check(graphics.night_vision and cockpit.night_vision and not graphics.screen_night_vision,
+		"Night Vision runs through the exterior pane in the 3D cockpit")
+	await capture("nvg-on")
+	bend_control.value = 0.0
+	await capture("nvg-no-bend")
+	check(cockpit.redirected and cockpit.pane.visible and is_equal_approx(cockpit.source_camera.fov, game.camera.fov),
+		"Night Vision still isolates the exterior with refraction turned off")
+	check(game.photo_mode.enter() and graphics.screen_night_vision and not cockpit.night_vision,
+		"Night Vision returns to the full scene in Photo Mode")
+	game.photo_mode.leave()
+	for i in range(2): await process_frame
+	check(cockpit.redirected and cockpit.night_vision and not graphics.screen_night_vision,
+		"Leaving Photo Mode restores exterior-only Night Vision")
+	game._set_camera_mode(false)
+	game.game_runtime._update_night_vision()
+	check(graphics.screen_night_vision and not cockpit.night_vision and not cockpit.redirected,
+		"Chase view retains its full-scene Night Vision")
+	game._set_camera_mode(true)
+	goggles.enabled = false
+	game.game_runtime._update_night_vision()
+	await process_frame
+	await process_frame
+	check(not cockpit.redirected and not graphics.night_vision,
+		"With refraction and Night Vision off, the main camera renders directly")
+	bend_control.value = bend
+	game.equipment.set_installed(installed)
+	game.set_process(true)
+
+
+func verify_live_map_updates(game: Node3D) -> void:
+	var hud: CanvasLayer = game.cockpit_hud
+	var monitors: Node3D = hud.side_monitors
+	var start: Transform3D = game.pilot.global_transform
+	game.game_camera.mouse_freelook = true
+	game.game_camera.look_angles = Vector2(0.0, deg_to_rad(60.0))
+	game._update_follow_camera(0.0, true)
+	hud._refresh_views()
+	for i in range(3): await RenderingServer.frame_post_draw
+	var centre_before: Image = hud.displays[2].get_viewport().get_texture().get_image()
+	var left_before: Image = monitors.screens[0].get_texture().get_image()
+	var tilt_before: Image = hud.displays[0].get_viewport().get_texture().get_image()
+	game.pilot.global_position += Vector3(24.0, 0.0, 18.0)
+	game.pilot.global_basis = Basis.from_euler(Vector3(0.35, 1.1, 0.0))
+	game.pilot.reset_physics_interpolation()
+	game._update_follow_camera(0.0, true)
+	for i in range(4): await RenderingServer.frame_post_draw
+	var centre_after: Image = hud.displays[2].get_viewport().get_texture().get_image()
+	var left_after: Image = monitors.screens[0].get_texture().get_image()
+	var tilt_after: Image = hud.displays[0].get_viewport().get_texture().get_image()
+	check(image_diff_pixels(centre_before, centre_after) > 50,
+		"Moving in first person updates the overhead map viewport")
+	check(image_diff_pixels(left_before, left_after) > 10,
+		"Moving in first person updates the left full-world map monitor")
+	check(image_diff_pixels(tilt_before, tilt_after) > 20,
+		"Pitching in first person updates the mounted attitude gauge")
+	game.game_camera.cancel_freelook()
+	game.pilot.global_transform = start
+	game.pilot.reset_physics_interpolation()
+	game._update_follow_camera(0.0, true)
+	for i in range(2): await RenderingServer.frame_post_draw
+
+
+func image_diff_pixels(a: Image, b: Image) -> int:
+	var changed := 0
+	for y in range(mini(a.get_height(), b.get_height())):
+		for x in range(mini(a.get_width(), b.get_width())):
+			if a.get_pixel(x, y) != b.get_pixel(x, y): changed += 1
+	return changed
 
 
 func verify_solar_flare(game: Node3D) -> void:

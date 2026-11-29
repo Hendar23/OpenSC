@@ -6,6 +6,10 @@ const CORNERS := 8
 const EDGE_STEPS := 16
 
 
+static func _vertex_key(point: Vector3) -> Vector3i:
+	return Vector3i((point * 10000.0).round())
+
+
 static func find_edges(mesh: Mesh, glazing: int, console: int = -1) -> Dictionary:
 	for surface in range(mesh.get_surface_count()):
 		if surface == glazing or (console != -1 and surface != console): continue
@@ -15,22 +19,29 @@ static func find_edges(mesh: Mesh, glazing: int, console: int = -1) -> Dictionar
 		if indices.size() != CORNERS * 3: continue
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var uses := {}
+		var canonical := {}
 		for index in indices:
 			var point := vertices[index]
-			uses[point] = uses.get(point, 0) + 1
+			var key := _vertex_key(point)
+			uses[key] = uses.get(key, 0) + 1
+			if not canonical.has(key): canonical[key] = point
 		if uses.size() != CORNERS + 1: continue
 		var neighbours := {}
 		for i in range(0, indices.size(), 3):
-			var edge: Array[Vector3] = []
+			var edge: Array[Vector3i] = []
 			for j in range(3):
-				var point := vertices[indices[i + j]]
-				if uses[point] == 2: edge.append(point)
+				var key := _vertex_key(vertices[indices[i + j]])
+				if uses[key] == 2: edge.append(key)
 			if edge.size() != 2: break
 			for j in range(2):
-				if not neighbours.has(edge[j]): neighbours[edge[j]] = []
-				neighbours[edge[j]].append(edge[1 - j])
+				var from_key: Vector3i = edge[j]
+				var to_key: Vector3i = edge[1 - j]
+				if not neighbours.has(from_key):
+					neighbours[from_key] = {"point": canonical[from_key], "keys": [], "points": []}
+				neighbours[from_key].keys.append(to_key)
+				neighbours[from_key].points.append(canonical[to_key])
 		if neighbours.size() == CORNERS and neighbours.values().all(
-			func(points: Array) -> bool: return points.size() == 2 and points[0] != points[1]
+			func(entry: Dictionary) -> bool: return entry.keys.size() == 2 and entry.keys[0] != entry.keys[1]
 		):
 			return neighbours
 	return {}
@@ -45,11 +56,15 @@ static func round_edges(arrays: Array, neighbours: Dictionary) -> Array:
 	var triangles := PackedInt32Array()
 	for offset in range(0, original.size(), 3):
 		var rim_side := -1
+		var key_a := Vector3i.ZERO
+		var key_b := Vector3i.ZERO
 		for side in range(3):
-			var a := vertices[original[offset + side]]
-			var b := vertices[original[offset + (side + 1) % 3]]
-			if neighbours.has(a) and b in neighbours[a]:
+			var candidate_a := _vertex_key(vertices[original[offset + side]])
+			var candidate_b := _vertex_key(vertices[original[offset + (side + 1) % 3]])
+			if neighbours.has(candidate_a) and candidate_b in neighbours[candidate_a].keys:
 				rim_side = side
+				key_a = candidate_a
+				key_b = candidate_b
 				break
 		if rim_side == -1:
 			triangles.append_array(original.slice(offset, offset + 3))
@@ -58,10 +73,12 @@ static func round_edges(arrays: Array, neighbours: Dictionary) -> Array:
 		var start := original[offset + rim_side]
 		var end := original[offset + (rim_side + 1) % 3]
 		var apex := original[offset + (rim_side + 2) % 3]
-		var a := vertices[start]
-		var b := vertices[end]
-		var before: Vector3 = neighbours[a][1] if neighbours[a][0] == b else neighbours[a][0]
-		var after: Vector3 = neighbours[b][1] if neighbours[b][0] == a else neighbours[b][0]
+		var entry_a: Dictionary = neighbours[key_a]
+		var entry_b: Dictionary = neighbours[key_b]
+		var a: Vector3 = entry_a.point
+		var b: Vector3 = entry_b.point
+		var before: Vector3 = entry_a.points[1] if entry_a.keys[0] == key_b else entry_a.points[0]
+		var after: Vector3 = entry_b.points[1] if entry_b.keys[0] == key_a else entry_b.points[0]
 		var last := start
 		for step in range(1, EDGE_STEPS):
 			var t := float(step) / EDGE_STEPS

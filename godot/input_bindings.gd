@@ -188,6 +188,12 @@ static func strength(action: String, freelook_device: int = -1) -> float:
 static func _is_right_stick_axis(binding: Variant) -> bool:
 	return binding != null and binding.kind == "axis" and binding.axis in [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]
 
+static func axis_bound(axis: int) -> bool:
+	for slots in bindings.values():
+		for value in slots:
+			if value != null and value.kind == "axis" and value.axis == axis: return true
+	return false
+
 static func _strength_without_look_stick(action: String, slots: Array, freelook_device: int) -> float:
 	var value := 0.0
 	var deadzone := InputMap.action_get_deadzone(action)

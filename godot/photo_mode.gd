@@ -22,7 +22,11 @@ func setup(context: Node) -> void:
 	game.front_end.gameplay_menu.replay_changed.connect(replay.set_enabled)
 
 func can_enter() -> bool:
-	return game != null and game.has_started_game and game.pilot_mode and not game.world_loading and not get_tree().paused and not Bindings.capture_active and is_instance_valid(game.pilot) and (game.pilot.dead or game.pilot.active) and not game.map_open and not game.developer_ui_visible and game.docking != null and game.docking.stage == game.Docking.Stage.IDLE and game._desired_mouse_mode() == Input.MOUSE_MODE_HIDDEN
+	return (game != null and game.has_started_game and game.pilot_mode and not game.world_loading
+		and not get_tree().paused and not Bindings.capture_active and is_instance_valid(game.pilot)
+		and (game.pilot.dead or game.pilot.active or game.pilot.docking_in_progress)
+		and not game.map_open and not game.developer_ui_visible and game.docking != null
+		and game.docking.stage != game.Docking.Stage.DOCKED and game._desired_mouse_mode() == Input.MOUSE_MODE_HIDDEN)
 
 func enter(controller: int = -1) -> bool:
 	if active or not can_enter(): return false
@@ -35,7 +39,7 @@ func enter(controller: int = -1) -> bool:
 	var cockpit: Node3D = game.perspex_cockpit
 	var scene_mask: int = cockpit.scene_mask() if is_instance_valid(cockpit) and source == game.camera else source.cull_mask
 	if is_instance_valid(cockpit): cockpit.stop()
-	view.cull_mask = (scene_mask | game.SUB_RENDER_LAYER | preload("res://remote_vehicle.gd").RENDER_LAYER) & ~preload("res://first_person_cockpit.gd").RENDER_LAYER
+	view.cull_mask = (scene_mask | game.SUB_RENDER_LAYER | preload("res://remote_vehicle.gd").RENDER_LAYER) & ~preload("res://perspex_cockpit.gd").RENDER_LAYER
 	var angles := view.global_basis.get_euler(); yaw = angles.y; pitch = clampf(angles.x,-PI*0.495,PI*0.495)
 	device = controller; mouse_mode = Input.mouse_mode; saved.clear()
 	game.game_runtime._update_night_vision()

@@ -1,6 +1,6 @@
 extends Node3D
 ## The cockpit and optics use the interpolated hull pose. Only the eye can turn.
-const RENDER_LAYER := preload("res://first_person_cockpit.gd").RENDER_LAYER
+const RENDER_LAYER := 1 << 19
 const Assets = preload("res://clump_loader.gd")
 const Pilot = preload("res://submarine_controller.gd")
 const CockpitRim = preload("res://cockpit_rim.gd")
@@ -10,13 +10,16 @@ const EYE_HOME := Vector3(0.0, 0.003, -0.150)
 const DOME_CENTRE := EYE_HOME - Vector3(0.0, 0.0, 2.03) / STUDY_SCALE
 const OVERSCAN := 1.65
 const DEFAULTS := {"wear": 7.0, "bend": 0.85, "spread": 0.24, "thickness": 0.07,
-	"sideways": 0.0, "height": 0.0, "forward": 0.73, "reflections": false}
+	"sideways": 0.0, "height": 0.0, "forward": 0.73, "reflections": false,
+	"mask_opacity": 1.0, "daylight_grime": 1.0}
 const INSTRUMENT_REFERENCE_EYE := EYE_HOME + Vector3(0.0, 0.0, -0.73 / STUDY_SCALE)
 const SLIDERS := [
 	["sideways", "Camera sideways", -0.55, 0.55, 0.01],
 	["height", "Camera height", -0.40, 0.40, 0.01],
 	["forward", "Camera forward", -0.15, 1.10, 0.01],
 	["wear", "Perspex wear", 0.0, 8.0, 0.05],
+	["mask_opacity", "Mask opacity", 0.0, 1.0, 0.01],
+	["daylight_grime", "Daylight grime highlights", 0.0, 2.0, 0.05],
 	["bend", "Refraction bend", 0.0, 0.85, 0.01],
 	["spread", "Refraction spread", 0.0, 1.0, 0.01],
 	["thickness", "Perspex thickness", 0.02, 0.40, 0.005],
@@ -31,6 +34,14 @@ var source_camera: Camera3D
 var normal_mask := 0
 var redirected := false
 var reflection_capture: Node
+var last_camera_fov := -1.0
+var last_overscan := 0.0
+var night_vision := false
+var night_vision_daylight := 0.0
+
+
+func scene_camera() -> Camera3D:
+	return source_camera if redirected and is_instance_valid(source_camera) else game.camera
 
 
 static func prepare_hull(active: Node3D, folder: String) -> Node3D:
@@ -169,10 +180,21 @@ func enabled() -> bool:
 	return hull != null and game.first_person and game.front_end.gameplay_menu.cockpit_3d_enabled
 
 
+func set_night_vision(on: bool, daylight: float) -> void:
+	if night_vision != on:
+		night_vision = on
+		optics.set_shader_parameter("night_vision", on)
+	if on and not is_equal_approx(night_vision_daylight, daylight):
+		night_vision_daylight = daylight
+		optics.set_shader_parameter("night_vision_daylight", daylight)
+
+
 func apply_tuning() -> void:
 	if hull == null: return
 	var settings: Dictionary = game.cockpit_tuning
 	glass.set_shader_parameter("wear", settings.wear)
+	glass.set_shader_parameter("mask_opacity", settings.mask_opacity)
+	glass.set_shader_parameter("daylight_grime", settings.daylight_grime)
 	for key in ["bend", "spread", "thickness"]: optics.set_shader_parameter(key, settings[key])
 
 
@@ -186,7 +208,9 @@ func scene_mask() -> int:
 
 
 func stop() -> void:
-	if redirected and is_instance_valid(game.camera): game.camera.cull_mask = normal_mask
+	if is_instance_valid(game.camera):
+		if redirected: game.camera.cull_mask = normal_mask
+		if game.camera.has_meta("redirected_scene_camera"): game.camera.remove_meta("redirected_scene_camera")
 	redirected = false
 	if source_view != null: source_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if game.game_camera.freelook: game.game_camera.cancel_freelook()
@@ -195,55 +219,67 @@ func stop() -> void:
 
 
 func refresh() -> void:
-	var active: bool = (enabled() and game.pilot_mode and not game.pilot.dead and not game.world_loading
-		and not game.loading_save and not game.map_open and not game.dock_interface_active
-		and not game.front_end.menu_layer.visible and not get_tree().paused and game.camera.current
-		and game.docking != null and game.docking.stage != game.Docking.Stage.DOCKED
-		and (game.fmv == null or not game.fmv.active))
+	var active: bool = enabled() and game.game_camera.piloting_view_active()
 	if not active:
 		if visible: stop()
 		return
 	show()
 	game.cockpit_hud.mount_instruments(self, INSTRUMENT_REFERENCE_EYE, RENDER_LAYER)
 	var bend: float = game.cockpit_tuning.bend
-	if source_view != null and bend > 0.0:
+	if source_view != null and (bend > 0.0 or night_vision):
 		if not redirected: normal_mask = game.camera.cull_mask
 		redirected = true
 		game.camera.cull_mask = RENDER_LAYER
-		_update_source()
+		game.camera.set_meta("redirected_scene_camera", source_camera)
+		_update_source(OVERSCAN if bend > 0.0 else 1.0)
 	elif redirected:
 		game.camera.cull_mask = normal_mask
+		if game.camera.has_meta("redirected_scene_camera"): game.camera.remove_meta("redirected_scene_camera")
 		source_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		redirected = false
 	pane.visible = redirected
 
 
-func _update_source() -> void:
+func _update_source(overscan: float) -> void:
 	var camera: Camera3D = game.camera
 	var viewport := camera.get_viewport()
-	var size := Vector2i((viewport.get_visible_rect().size * OVERSCAN).ceil()).max(Vector2i(2, 2))
+	var size := Vector2i((viewport.get_visible_rect().size * overscan).ceil()).max(Vector2i(2, 2))
 	if source_view.size != size: source_view.size = size
-	source_view.scaling_3d_scale = viewport.scaling_3d_scale
-	source_view.scaling_3d_mode = viewport.scaling_3d_mode
-	source_view.msaa_3d = viewport.msaa_3d
-	source_view.screen_space_aa = viewport.screen_space_aa
-	source_view.positional_shadow_atlas_size = viewport.positional_shadow_atlas_size
-	source_camera.near = camera.near
-	source_camera.far = camera.far
-	source_camera.keep_aspect = camera.keep_aspect
-	source_camera.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(camera.fov) * 0.5) * OVERSCAN))
-	source_camera.environment = camera.environment
-	source_camera.attributes = camera.attributes
-	source_camera.cull_mask = normal_mask & ~RENDER_LAYER
+	if source_view.scaling_3d_scale != viewport.scaling_3d_scale: source_view.scaling_3d_scale = viewport.scaling_3d_scale
+	if source_view.scaling_3d_mode != viewport.scaling_3d_mode: source_view.scaling_3d_mode = viewport.scaling_3d_mode
+	if source_view.msaa_3d != viewport.msaa_3d: source_view.msaa_3d = viewport.msaa_3d
+	if source_view.screen_space_aa != viewport.screen_space_aa: source_view.screen_space_aa = viewport.screen_space_aa
+	if source_view.positional_shadow_atlas_size != viewport.positional_shadow_atlas_size:
+		source_view.positional_shadow_atlas_size = viewport.positional_shadow_atlas_size
+	if source_camera.near != camera.near: source_camera.near = camera.near
+	if source_camera.far != camera.far: source_camera.far = camera.far
+	if source_camera.keep_aspect != camera.keep_aspect: source_camera.keep_aspect = camera.keep_aspect
+	var overscan_changed := overscan != last_overscan
+	if overscan_changed:
+		last_overscan = overscan
+		optics.set_shader_parameter("overscan", overscan)
+	if camera.fov != last_camera_fov or overscan_changed:
+		last_camera_fov = camera.fov
+		source_camera.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(camera.fov) * 0.5) * overscan))
+	if source_camera.environment != camera.environment: source_camera.environment = camera.environment
+	if source_camera.attributes != camera.attributes: source_camera.attributes = camera.attributes
+	var target_mask := normal_mask & ~RENDER_LAYER
+	if source_camera.cull_mask != target_mask: source_camera.cull_mask = target_mask
 	source_camera.global_transform = camera.global_transform
-	source_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	if source_view.render_target_update_mode != SubViewport.UPDATE_ALWAYS:
+		source_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 
 func _process(delta: float) -> void:
 	refresh()
 	if not visible: return
+	var sun_energy: float = game.sun.light_energy
 	glass.set_shader_parameter("key_direction", game.sun.global_basis.z)
-	glass.set_shader_parameter("key_energy", game.sun.light_energy)
+	glass.set_shader_parameter("key_energy", sun_energy)
+	var daylight: float = game.day_night.daylight()
+	glass.set_shader_parameter("daylight_level", daylight)
+	var exposure: float = game.natural_light.visibility(game.camera.global_position, false, 0.22) if daylight > 0.0 else 0.0
+	glass.set_shader_parameter("daylight_exposure", exposure)
 	if game.cockpit_tuning.reflections and reflection_capture == null and source_view != null:
 		reflection_capture = preload("res://perspex_reflections.gd").new()
 		add_child(reflection_capture)

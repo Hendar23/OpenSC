@@ -89,7 +89,11 @@ func update_night_vision(lighting_camera: Camera3D, enabled: bool) -> void:
 		daylight = smoothstep(0.55, 1.0, game.day_night.daylight())
 		if daylight > 0.0:
 			daylight *= game.natural_light.visibility(lighting_camera.get_global_transform_interpolated().origin)
-	game.front_end.player_graphics.set_night_vision(enabled, daylight)
+	var cockpit: Node3D = game.perspex_cockpit
+	var exterior_only: bool = (enabled and lighting_camera == game.camera
+		and game.game_camera.uses_perspex() and cockpit.source_view != null)
+	if is_instance_valid(cockpit): cockpit.set_night_vision(exterior_only, daylight)
+	game.front_end.player_graphics.set_night_vision(enabled, daylight, exterior_only)
 
 func update_background(lighting_camera: Camera3D, sub_lighting: bool) -> void:
 	if is_instance_valid(lighting_camera) and game.natural_light.image != null:

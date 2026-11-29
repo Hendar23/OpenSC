@@ -2,7 +2,13 @@ extends RefCounted
 ## Third-person boom and cockpit camera positioning.
 
 var game: Node3D
-var mouse_freelook := false
+var mouse_freelook := false:
+	set(value):
+		mouse_freelook = value
+		if value:
+			horizontal_look_device = -1
+			horizontal_look_amount = 0.0
+			held_horizontal_yaw = 0.0
 var stick_freelook_device := -1
 var horizontal_look_device := -1
 var horizontal_look_amount := 0.0
@@ -12,6 +18,7 @@ var freelook: bool:
 var look_angles := Vector2.ZERO
 var damage_shake_strength := 0.0
 var damage_shake_phase := 0.0
+var docking_zoom := 1.0
 
 func _init(context: Node3D) -> void:
 	game = context
@@ -23,12 +30,19 @@ const STICK_LOOK_SPEED := 2.3
 const MAX_DAMAGE_SHAKE := deg_to_rad(2.2)
 const MIN_COLLISION_SHAKE := deg_to_rad(1.8)
 
+func piloting_view_active(require_idle_docking: bool = false) -> bool:
+	if not game.pilot_mode or game.world_loading or game.loading_save or game.get_tree().paused: return false
+	if game.map_open or game.dock_interface_active or game.front_end.menu_layer.visible: return false
+	if not is_instance_valid(game.pilot) or game.pilot.dead: return false
+	if game.fmv != null and game.fmv.active: return false
+	if game.photo_mode != null and game.photo_mode.active: return false
+	if game.docking == null: return false
+	if require_idle_docking and game.docking.stage != Docking.Stage.IDLE: return false
+	if not require_idle_docking and game.docking.stage == Docking.Stage.DOCKED: return false
+	return is_instance_valid(game.camera) and game.camera.current
+
 func _can_shake_on_damage() -> bool:
-	return (game.first_person and game.pilot_mode and game.camera.current
-		and not game.pilot.remote_controlled and not game.get_tree().paused
-		and not game.world_loading and not game.loading_save and not game.map_open
-		and game.docking != null and game.docking.stage == Docking.Stage.IDLE
-		and (game.fmv == null or not game.fmv.active))
+	return game.first_person and not game.pilot.remote_controlled and piloting_view_active(true)
 
 func shake_on_damage(loss: float, capacity: float, collision: bool) -> void:
 	if not _can_shake_on_damage(): return
@@ -90,12 +104,8 @@ func aim_pose() -> Transform3D:
 	return game.pilot.get_global_transform_interpolated() * Transform3D(Basis.IDENTITY, eye_offset())
 
 func can_freelook() -> bool:
-	return (game.pilot_mode and uses_perspex() and game.perspex_cockpit.visible and not game.get_tree().paused
-		and not game.developer_ui_visible and not game.map_open and not game.world_loading
-		and not game.loading_save and not game.dock_interface_active and not game.front_end.menu_layer.visible
-		and not game.pilot.dead and not game.pilot.remote_controlled
-		and (game.fmv == null or not game.fmv.active) and game.camera.current
-		and game.docking != null and game.docking.stage == Docking.Stage.IDLE
+	return (uses_perspex() and game.perspex_cockpit.visible and not game.developer_ui_visible
+		and not game.pilot.remote_controlled and piloting_view_active()
 		and not game._rov_prompt_active() and not game._delivery_prompt_active())
 
 func cancel_freelook() -> void:
@@ -155,10 +165,14 @@ func third_person_position(pose: Transform3D, delta: float, snap: bool) -> Vecto
 	return next
 
 func update_cinematic_camera() -> void:
-	game.camera.global_position = game.docking.cinematic_camera
 	var target: Vector3 = game.pilot.get_global_transform_interpolated().origin + Vector3.UP * 0.35
+	game.camera.global_position = target.lerp(game.docking.cinematic_camera, docking_zoom)
 	if game.camera.global_position.distance_to(target) > 0.01: game.camera.look_at(target, Vector3.UP)
 	game.camera_was_frozen = true
+
+func zoom_docking_camera(factor: float) -> void:
+	docking_zoom = clampf(docking_zoom * factor, 0.25, 4.0)
+	update_cinematic_camera()
 
 func _set_camera_mode(cockpit: bool) -> void:
 	if game.pilot == null: return
