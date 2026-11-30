@@ -65,6 +65,8 @@ Default bindings use Xbox button names. Controls can be changed in the **Control
 | A | Accept docking or delivery prompt |
 | B | Decline docking or delivery prompt |
 | Y | Switch between cockpit and external view |
+| Right Stick Button | Toggle 1st person freelook |
+| Hold RMB | Enable 1st person free look |
 | Hold LB, then press Y | Open or close the map |
 | Hold RB, then press Y | Toggle bottom camera |
 | Hold RB, then press B | Toggle rear camera |
