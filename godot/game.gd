@@ -288,9 +288,7 @@ func _build_interface() -> void:
 	mod_panel.download_started.connect(func() -> void:
 		world_loading = true
 		front_end.show_loading())
-	mod_panel.download_progress.connect(func(message: String, fraction: float) -> void:
-		front_end.loading_status.text = message
-		front_end.progress_bar.value = fraction * 100.0)
+	mod_panel.download_progress.connect(_show_mod_download_progress)
 	mod_panel.download_finished.connect(func(success: bool) -> void:
 		world_loading = false
 		if not success:
@@ -391,13 +389,19 @@ func _bootstrap() -> void:
 		if not release.is_empty() and await startup_updates.offer(release): return
 		startup_updates.queue_free()
 		startup_updates = null
+		if await mod_panel.official.update_installed(): front_end._build_menu()
 	world_loading = false
 	front_end.loading_status.text = "Loading"
+	front_end.progress_bar.value = 0.0
 	if folder.is_empty():
 		_prompt_game_folder("OpenSubCulture needs your original Sub Culture files. Choose the game folder containing CLUMPS and DATA.")
 	else:
 		var saved_locale := Language.saved(preload("res://player_storage.gd").preferences_path()) if remember_preferences else "en"
 		await _select_game_language(folder,saved_locale)
+
+func _show_mod_download_progress(message: String, fraction: float) -> void:
+	front_end.loading_status.text = message
+	front_end.progress_bar.value = fraction * 100.0
 
 func _prompt_game_folder(message: String) -> void:
 	front_end.show_loading()

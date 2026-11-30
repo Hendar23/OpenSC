@@ -52,9 +52,11 @@ func run() -> void:
 	check(Bindings.bindings.map_toggle[1] == second,"Rebinding preserves second slot")
 	var menu := Menu.new(); menu.settings_path = FIXTURE; root.add_child(menu)
 	menu.open_menu()
+	check(menu.status.text.is_empty(), "Controls opens with a blank status area")
 	check(menu.binding_buttons.size() == Bindings.bindings.size(),"Controls UI covers every action")
 	check(menu.config.labels.camera_toggle == "First-person view toggle"
 		and menu.binding_buttons.camera_toggle[1].text == "Controller Y"
+		and (menu.binding_buttons.cockpit_freelook_toggle[0].get_parent().get_child(0) as Label).text == "First Person Freelook"
 		and menu.binding_buttons.cockpit_freelook_toggle[1].text == "Controller Right stick click",
 		"Controls distinguishes switching the view from clicking the stick for freelook")
 	for column in range(4):
@@ -90,7 +92,8 @@ func run() -> void:
 	check(Bindings.pressed(mouse,"weapon_fire"),"Mouse fire binding works")
 	var before: Array = Bindings.bindings.weapon_fire.duplicate(true)
 	menu.begin_capture("weapon_fire",0); menu.cancel_capture()
-	check(Bindings.bindings.weapon_fire == before and not Bindings.capture_active,"Cancel leaves binding unchanged")
+	check(Bindings.bindings.weapon_fire == before and not Bindings.capture_active and menu.status.text.is_empty(),
+		"Cancel leaves the binding unchanged and clears the status")
 	check(Bindings.set_binding("weapon_fire",1,null),"Binding can be cleared")
 	var expected := Bindings.bindings.duplicate(true)
 	check(Bindings.save_settings(FIXTURE) == OK,"Settings save")

@@ -36,12 +36,15 @@ func apply(world: Node3D, folder: String, tree: SceneTree, progress: Callable, p
 
 func bake(world: Node3D, tree: SceneTree, profile: Dictionary, docks: PackedVector3Array, caves: Array[AABB]) -> Dictionary:
 	var sources := {}
+	var fixed_meshes: Array[Mesh] = []
 	var slice := Time.get_ticks_usec()
 	for node in world.get_children():
 		if not node is MeshInstance3D or not node.has_meta("terrain_texture"): continue
-		if not World.is_natural_ground(node.get_meta("terrain_texture")): continue
 		var material := node.mesh.surface_get_material(0) as StandardMaterial3D
 		if material == null or material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: continue
+		if not World.is_natural_ground(node.get_meta("terrain_texture")):
+			fixed_meshes.append(node.mesh)
+			continue
 		var arrays: Array = node.mesh.surface_get_arrays(0)
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var ids := PackedInt32Array()
@@ -67,6 +70,7 @@ func bake(world: Node3D, tree: SceneTree, profile: Dictionary, docks: PackedVect
 	_index_open_edges()
 	corner_weights.resize(points.size())
 	for i in points.size(): corner_weights[i] = _weight(points[i], profile, surface, docks, caves)
+	_pin_fixed_joins(fixed_meshes)
 	await _round_points(tree, profile, surface, docks, caves)
 	var result := {}
 	for name in sources:
@@ -88,6 +92,19 @@ func bake(world: Node3D, tree: SceneTree, profile: Dictionary, docks: PackedVect
 			await tree.process_frame
 			slice = Time.get_ticks_usec()
 	return result
+
+func _pin_fixed_joins(meshes: Array[Mesh]) -> void:
+	# A closed rock shell can share its base edges with unrounded terrain.
+	# Those joins look internal to the shell and aren't caught by the open-edge mask.
+	for mesh in meshes:
+		var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for first in range(0, vertices.size(), 3):
+			for pair: Vector2i in EDGE:
+				var a: int = point_ids.get(vertices[first + pair.x], -1)
+				var b: int = point_ids.get(vertices[first + pair.y], -1)
+				if a < 0 or b < 0 or not edge_faces.has(_edge_key(a, b)): continue
+				corner_weights[a] = 0.0
+				corner_weights[b] = 0.0
 
 func _point_id(point: Vector3) -> int:
 	if not point_ids.has(point):

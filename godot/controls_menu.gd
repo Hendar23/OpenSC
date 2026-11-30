@@ -70,7 +70,6 @@ func _layout() -> void:
 
 func open_menu() -> void:
 	cancel_capture(); refresh(); show(); back.grab_focus()
-	status.text = "Changes save automatically. Either slot can use keyboard, mouse or controller."
 
 func close_menu() -> void:
 	var was_visible := visible
@@ -90,7 +89,7 @@ func begin_capture(action: String, slot: int) -> void:
 func cancel_capture() -> void:
 	capture_action = ""; pending = null; Bindings.capture_active = false
 	if cancel != null: cancel.hide(); back.disabled = false; reset.disabled = false
-	if status != null: status.text = "Changes save automatically. Either slot can use keyboard, mouse or controller."
+	if status != null: status.text = ""
 
 func _persist() -> void:
 	status.text = "Bindings saved." if Bindings.save_settings(settings_path) == OK else "Bindings changed for this session, but the settings file could not be saved."

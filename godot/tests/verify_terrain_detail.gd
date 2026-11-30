@@ -79,6 +79,8 @@ func check_original(game_folder: String, mods_folder: String, player_folder: Str
 	var original_map := Keys.terrain_signature(world)
 	var original_faces := natural_faces(world)
 	var open_edges := boundary_edges(original_faces, PackedInt32Array())
+	var original_outcrop_joins := outcrop_joins(world, false)
+	check(original_outcrop_joins.size() == 4, "Original Rock Outcrop shares four base edges with the seabed")
 	var pipe := buried_pipe(world)
 	check(pipe != null, "Original Buried Pipe mesh is identified")
 	if pipe == null: return
@@ -113,6 +115,8 @@ func check_original(game_folder: String, mods_folder: String, player_folder: Str
 	if pipe == null or baked_can == null: return
 	var rounded_map := Keys.terrain_signature(world)
 	var rounded_faces := natural_faces(world)
+	check(outcrop_joins(world, false) == original_outcrop_joins, "Rock Outcrop keeps its base joins in the rounded terrain")
+	check(outcrop_joins(world, true) == original_outcrop_joins, "Rock Outcrop keeps its base joins in the detailed terrain")
 	check(rounded_faces.size() <= original_faces.size() * 4 and original_faces.size() / 3 <= base_triangles, "Rounding subdivides each original face at most once")
 	check(rounded_map != original_map, "Rounding changes the original geometry used by navigation")
 	check(open_edges == boundary_edges(rounded_faces, PackedInt32Array()), "Rounding preserves the original open edges across the whole map")
@@ -220,6 +224,28 @@ func natural_faces(world: Node3D) -> PackedVector3Array:
 		if node is MeshInstance3D and World.is_natural_ground(node.get_meta("terrain_texture", "")):
 			faces.append_array(Keys.terrain_source(node).get_faces())
 	return faces
+
+func outcrop_joins(world: Node3D, detailed: bool) -> Dictionary:
+	var region := AABB(Vector3(249.89, 155.95, 167.54), Vector3(1.10, 0.14, 1.10))
+	var rock := {}
+	var seabed := {}
+	for node in world.get_children():
+		var texture: String = node.get_meta("terrain_texture", "")
+		if texture not in ["ROCKSB", "BACKUP"]: continue
+		var mesh: Mesh = node.mesh if detailed else Keys.terrain_source(node)
+		if not mesh.get_aabb().intersects(region): continue
+		var faces := mesh.get_faces()
+		var edges := rock if texture == "ROCKSB" else seabed
+		for i in range(0, faces.size(), 3):
+			for j in 3:
+				var a := faces[i + j]
+				var b := faces[i + (j + 1) % 3]
+				if a == b or not region.has_point(a) or not region.has_point(b): continue
+				edges[[a, b] if a < b else [b, a]] = true
+	var joins := {}
+	for edge in rock:
+		if seabed.has(edge): joins[edge] = true
+	return joins
 
 func boundary_edges(vertices: PackedVector3Array, indices: PackedInt32Array) -> Dictionary:
 	var counts := {}
