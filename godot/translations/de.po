@@ -337,9 +337,6 @@ msgstr "Änderungen werden automatisch gespeichert."
 msgid "Changes are saved automatically. Export all settings includes every developer tab."
 msgstr "Änderungen werden automatisch gespeichert. Der Gesamtexport enthält alle Entwicklerregisterkarten."
 
-msgid "Changes save automatically. Either slot can use keyboard, mouse or controller."
-msgstr "Änderungen werden automatisch gespeichert. Beide Belegungen unterstützen Tastatur, Maus und Controller."
-
 msgid "Checking for updates..."
 msgstr "Suche nach Updates …"
 
@@ -1714,8 +1711,8 @@ msgstr "Kamera wechseln"
 msgid "First-person view toggle"
 msgstr "Zur Cockpitansicht wechseln"
 
-msgid "Cockpit stick freelook"
-msgstr "Freier Blick per Stick"
+msgid "First Person Freelook"
+msgstr "Freier Blick in der Cockpitansicht"
 
 msgid "System"
 msgstr "System"

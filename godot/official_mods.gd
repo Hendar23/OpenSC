@@ -84,10 +84,10 @@ func parse_catalogue(text: String) -> bool:
 func load_cached() -> void:
 	if FileAccess.file_exists(cache_path()): parse_catalogue(FileAccess.get_file_as_string(cache_path()))
 
-func refresh_catalogue() -> bool:
+func refresh_catalogue(timeout: float = 30.0) -> bool:
 	if fetching or busy: return false
 	fetching = true
-	var response := await _request(CATALOGUE_URL,"",2097152)
+	var response := await _request(CATALOGUE_URL,"",2097152,timeout)
 	fetching = false
 	if not response.get("ok",false) or not parse_catalogue(response.get("body",PackedByteArray()).get_string_from_utf8()):
 		last_error = tr("Couldn’t refresh official mods.")
@@ -98,17 +98,33 @@ func refresh_catalogue() -> bool:
 		if file != null: file.store_buffer(response.body); file.close()
 	return true
 
-func _request(url: String, destination: String, limit: int) -> Dictionary:
+func update_installed() -> bool:
+	# Use a fresh catalogue for unattended installs. Cached entries are for browsing.
+	var installed := Mods.discover_installed(Mods.order)
+	if installed.is_empty() or not await refresh_catalogue(5.0): return false
+	var changed := false
+	for pack in installed:
+		var entry := update_for(pack)
+		if entry.is_empty() or not compatible(entry.min_game_version): continue
+		if await install([], [str(pack.id)], installed):
+			changed = true
+		else:
+			push_warning(last_error)
+	if changed: Mods.refresh()
+	return changed
+
+func _request(url: String, destination: String, limit: int, timeout: float = 600.0) -> Dictionary:
 	var http := HTTPRequest.new()
 	http.process_mode = Node.PROCESS_MODE_ALWAYS
 	http.use_threads = true
-	http.timeout = 30.0 if destination.is_empty() else 600.0
+	http.timeout = timeout
 	http.body_size_limit = limit
 	http.download_file = destination
 	http.accept_gzip = destination.is_empty()
 	add_child(http)
 	if not destination.is_empty(): request_node = http
-	var error := http.request(url)
+	var headers := PackedStringArray(["Cache-Control: no-cache"]) if destination.is_empty() else PackedStringArray()
+	var error := http.request(url,headers)
 	if error != OK:
 		if request_node == http: request_node = null
 		http.queue_free()
@@ -173,7 +189,11 @@ func _extract(archive: String, stage: String, entry: Dictionary) -> String:
 		await get_tree().process_frame
 	zip.close()
 	if total != int(entry.unpacked_size): return tr("The downloaded ZIP is incomplete.")
-	var pack := Mods._read_pack(stage.path_join(entry.id))
+	# A mounted PCK keeps its backing path even after we copy it elsewhere.
+	return _validate_pack(stage.path_join(entry.id),entry,false)
+
+func _validate_pack(folder: String, entry: Dictionary, mount_protected: bool) -> String:
+	var pack := Mods._read_pack(folder,mount_protected)
 	if pack.is_empty() or not pack.valid or not pack.errors.is_empty() or pack.id != entry.id or pack.version != entry.version: return tr("The downloaded mod does not match its catalogue entry.")
 	return ""
 
@@ -232,6 +252,10 @@ func install(ids: Array[String], updates: Array[String] = [], preview: Variant =
 			changes.append({"destination":destination,"backup":backup,"stage":stages[index],"added":added})
 			progress.emit(tr("Installing %s") % entry.name,0.0)
 			last_error = await _publish(source,destination)
+			if not last_error.is_empty(): break
+	if last_error.is_empty():
+		for index in changes.size():
+			last_error = _validate_pack(changes[index].destination,needed[index],true)
 			if not last_error.is_empty(): break
 	if not last_error.is_empty():
 		changes.reverse()
@@ -294,4 +318,5 @@ static func _remove_owned(path: String) -> void:
 	directory.include_hidden = true
 	for filename in directory.get_files(): directory.remove(filename)
 	for folder in directory.get_directories(): _remove_owned(path.path_join(folder))
-	DirAccess.remove_absolute(path)
+	if DirAccess.remove_absolute(path) != OK and OS.get_name() == "Windows" and FileAccess.get_read_only_attribute(path):
+		if FileAccess.set_read_only_attribute(path,false) == OK: DirAccess.remove_absolute(path)

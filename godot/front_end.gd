@@ -140,6 +140,9 @@ func _build_settings_page(rows: Array) -> CanvasLayer:
 	return page
 
 func _build_menu() -> void:
+	for button in buttons.values(): button.free()
+	buttons.clear()
+	button_order.clear()
 	menu_config = JSON.parse_string(FileAccess.get_file_as_string("res://game_assets/ui/main_menu.json"))
 	var built_in_entries: Array = menu_config.buttons.duplicate(true)
 	for candidate in Mods.candidates("ui.main"):

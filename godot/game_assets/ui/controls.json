@@ -55,7 +55,7 @@
     "pitch_up": "Pitch up (nose up)",
     "pitch_down": "Pitch down (nose down)",
     "camera_toggle": "First-person view toggle",
-    "cockpit_freelook_toggle": "Cockpit stick freelook",
+    "cockpit_freelook_toggle": "First Person Freelook",
     "bottom_camera_toggle": "Bottom camera / minimap",
     "rear_camera_toggle": "Rear camera / minimap",
     "dock_accept": "Dock / undock",

@@ -337,9 +337,6 @@ msgstr "Les modifications sont enregistrées automatiquement."
 msgid "Changes are saved automatically. Export all settings includes every developer tab."
 msgstr "Les modifications sont enregistrées automatiquement. L’exportation complète comprend tous les onglets de développement."
 
-msgid "Changes save automatically. Either slot can use keyboard, mouse or controller."
-msgstr "Les modifications sont enregistrées automatiquement. Chaque emplacement accepte le clavier, la souris ou la manette."
-
 msgid "Checking for updates..."
 msgstr "Recherche de mises à jour…"
 
@@ -1699,8 +1696,8 @@ msgstr "Changer de caméra"
 msgid "First-person view toggle"
 msgstr "Basculer la vue cockpit"
 
-msgid "Cockpit stick freelook"
-msgstr "Vue libre au stick"
+msgid "First Person Freelook"
+msgstr "Vue libre en première personne"
 
 msgid "System"
 msgstr "Système"

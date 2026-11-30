@@ -13,7 +13,7 @@ class Transport extends "res://official_mods.gd":
 	var reject_publish := ""
 	var reject_once := false
 	var requests: Array[String] = []
-	func _request(url: String, destination: String, _limit: int) -> Dictionary:
+	func _request(url: String, destination: String, _limit: int, _timeout: float = 600.0) -> Dictionary:
 		requests.append(url)
 		await get_tree().process_frame
 		if fail: return {"ok":false}
@@ -48,6 +48,25 @@ func entry(id: String, malicious: bool = false, version: String = "1.0.0") -> Di
 	zip.start_file(id + "/mod.json"); zip.write_file(manifest.to_utf8_buffer()); zip.close_file()
 	zip.start_file(id + ("/../escaped.txt" if malicious else "/payload.txt")); zip.write_file(payload.to_utf8_buffer()); zip.close_file(); zip.close()
 	return {"id":id,"name":id,"description":"Fixture mod.","version":version,"min_game_version":"0.8.2","url":Official.RELEASE_PREFIX + id + "/" + path.get_file(),"size":FileAccess.get_file_as_bytes(path).size(),"unpacked_size":manifest.to_utf8_buffer().size() + payload.length(),"sha256":FileAccess.get_sha256(path),"fixture":path}
+
+func protected_entry(id: String, model_file: String) -> Dictionary:
+	var virtual := "res://_protected_mods/" + id + "/" + "a".repeat(24)
+	var pck_path := base.path_join(id + ".pck")
+	var packer := PCKPacker.new()
+	check(packer.pck_start(pck_path, 32, "0".repeat(64), true) == OK, "Create an encrypted test pack")
+	check(packer.add_file_from_buffer(virtual.path_join("proof.txt"), "fixture".to_utf8_buffer(), true) == OK, "Encrypt the test pack proof")
+	check(packer.add_file_from_buffer(virtual.path_join("cube.scn"), "model bytes".to_utf8_buffer(), true) == OK, "Encrypt the test asset")
+	check(packer.flush() == OK, "Write the encrypted test pack")
+	var pck := FileAccess.get_file_as_bytes(pck_path)
+	var manifest := JSON.stringify({"schema_version":1,"id":id,"name":id,"version":"1.0.0",
+		"resource_pack":{"file":"assets.pck","root":virtual},
+		"assets":{"model.fixture":{"file":model_file}}}).to_utf8_buffer()
+	var path := base.path_join(id + ".zip")
+	var zip := ZIPPacker.new(); zip.open(path)
+	zip.start_file(id + "/mod.json"); zip.write_file(manifest); zip.close_file()
+	zip.start_file(id + "/assets.pck"); zip.write_file(pck); zip.close_file(); zip.close()
+	return {"id":id,"name":id,"description":"Fixture mod.","version":"1.0.0","min_game_version":"0.8.2","url":Official.RELEASE_PREFIX + id + "/" + path.get_file(),
+		"size":FileAccess.get_file_as_bytes(path).size(),"unpacked_size":manifest.size() + pck.size(),"sha256":FileAccess.get_sha256(path),"fixture":path,"virtual":virtual}
 
 func update_button(panel: Window, id: String) -> Button:
 	for button in panel.find_children("*","Button",true,false):
@@ -192,6 +211,41 @@ func run() -> void:
 	panel.refresh_button.pressed.emit()
 	await panel._commit_apply()
 	check(Mods.movement.camera_distance == 11,"Apply activates refreshed local mod settings")
+	var broken := protected_entry("broken-protected","missing.scn")
+	service.entries = [gamma,broken]; service.archives[broken.url] = broken.fixture
+	check(not await service.install(["gamma","broken-protected"]), "An invalid encrypted asset fails final validation")
+	check(not DirAccess.dir_exists_absolute(Mods.root.path_join("gamma")) and not DirAccess.dir_exists_absolute(Mods.root.path_join("broken-protected")), "Encrypted validation failure rolls back all new installs")
+	var protected := protected_entry("protected-fixture","cube.scn")
+	service.entries = [protected]; service.archives[protected.url] = protected.fixture
+	check(await service.install(["protected-fixture"]), "Install an encrypted mod from the catalogue")
+	check(DirAccess.get_directories_at(Mods.root).size() == 3, "Encrypted install removes its staging directory")
+	check(FileAccess.get_file_as_string(protected.virtual.path_join("cube.scn")) == "model bytes", "Mounted data remains readable after staging cleanup")
+	var automatic := entry("alpha",false,"1.2.0")
+	var protected_update := protected.duplicate()
+	protected_update.version = "1.1.0"; protected_update.min_game_version = "99.0.0"
+	service.catalogue = JSON.stringify({"schema_version":1,"mods":[automatic,beta,protected_update]})
+	service.archives[automatic.url] = automatic.fixture
+	Mods.refresh()
+	original = FileAccess.get_file_as_bytes(Storage.preferences_path())
+	var before_order := Mods.order.duplicate()
+	var before_enabled := Mods.enabled.duplicate()
+	service.fail = true
+	count = service.requests.size()
+	check(not await service.update_installed() and service.requests.size() == count + 1, "Startup stays offline when the fresh catalogue fetch fails")
+	service.fail = false
+	count = service.requests.size()
+	check(await service.update_installed(), "Startup installs a compatible update for an installed, disabled mod")
+	check(service.requests.slice(count) == [Official.CATALOGUE_URL,automatic.url], "Startup skips uninstalled and incompatible mods")
+	check(Mods.packs.any(func(pack: Dictionary) -> bool: return pack.id == "alpha" and pack.version == "1.2.0"), "Startup refreshes the applied registry")
+	check(Mods.order == before_order and Mods.enabled == before_enabled and FileAccess.get_file_as_bytes(Storage.preferences_path()) == original, "Startup preserves mod order, enabled choices and preferences")
+	count = service.requests.size()
+	check(not await service.update_installed() and service.requests.size() == count + 1, "Startup on the current version checks the catalogue without downloading again")
+	if OS.get_name() == "Windows":
+		var readonly_stage := Mods.root.path_join(".official-readonly-fixture")
+		DirAccess.make_dir_absolute(readonly_stage)
+		check(FileAccess.set_read_only_attribute(readonly_stage,true) == OK, "Create a read-only Windows staging directory")
+		Official._remove_owned(readonly_stage)
+		check(not DirAccess.dir_exists_absolute(readonly_stage), "Clean up a read-only Windows staging directory")
 	paused = false; panel.free()
 	Official._remove_owned(ProjectSettings.globalize_path(base))
 	Storage.root_override = ""
