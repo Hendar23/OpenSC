@@ -167,6 +167,16 @@ static func _read_pack(folder: String, mount_protected: bool = true) -> Dictiona
 		if entry is String: entry = {"file": entry}
 		if not entry is Dictionary:
 			pack.errors.append(String(TranslationServer.translate("Invalid asset entry: %s")) % str(key)); continue
+		var model := asset_id in ["submarine.player","cockpit.first_person"] or asset_id.begins_with("model.") or asset_id in ["hud.tilt", "hud.equipment", "hud.map", "hud.weapon", "hud.shield"]
+		if entry.has("variants"):
+			if not model:
+				pack.errors.append(String(TranslationServer.translate("Model variants are only supported on model assets: %s")) % str(key)); continue
+			var parsed_variants := _read_model_variants(entry, asset_id, asset_folder, protected, pack, str(key))
+			if parsed_variants.is_empty(): continue
+			var primary: Dictionary = parsed_variants[0].duplicate(true)
+			primary["variants"] = parsed_variants
+			pack.assets[asset_id] = primary
+			continue
 		var relative := str(entry.get("file", "")).replace("\\", "/")
 		var resolved := asset_folder.path_join(relative).simplify_path()
 		if relative.is_empty() or relative.is_absolute_path() or not resolved.begins_with(asset_folder + "/"):
@@ -174,7 +184,6 @@ static func _read_pack(folder: String, mount_protected: bool = true) -> Dictiona
 		var extension := relative.get_extension().to_lower()
 		if protected and (not str(key).begins_with("model.") or extension != "scn"):
 			pack.errors.append(String(TranslationServer.translate("Protected assets must be preconverted model scenes: %s")) % str(key)); continue
-		var model := asset_id in ["submarine.player","cockpit.first_person"] or asset_id.begins_with("model.") or asset_id in ["hud.tilt", "hud.equipment", "hud.map", "hud.weapon", "hud.shield"]
 		var texture := asset_id.begins_with("texture.")
 		var audio := asset_id in ["audio.submarine.main_propeller", "audio.submarine.side_pods", "audio.submarine.pod_rotation", "audio.submarine.impact_hit1", "audio.submarine.impact_hit3", "audio.submarine.impact_creaking", "audio.docking.sequence", "audio.docking.doors", "audio.docking.door_stop", "audio.weapon.zapper", "audio.creature.death", "audio.object.mine.explosion"]
 		var map := asset_id == "map.scen1"
@@ -224,6 +233,56 @@ static func _read_pack(folder: String, mount_protected: bool = true) -> Dictiona
 			pack.assets[asset_id]["glass"] = glass
 		if trigger == "model_radius": pack.assets[asset_id].trigger_distance = trigger
 	return pack
+
+static func _read_model_variants(entry: Dictionary, asset_id: String, asset_folder: String, protected: bool, pack: Dictionary, key: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var raw: Variant = entry.get("variants")
+	if not raw is Array or raw.is_empty() or raw.size() > 64:
+		pack.errors.append(String(TranslationServer.translate("Model variants must be a non-empty list of up to 64 entries: %s")) % key)
+		return result
+	var default_trigger: Variant = entry.get("trigger_distance", "")
+	if default_trigger != "" and default_trigger != "model_radius":
+		pack.errors.append(String(TranslationServer.translate("Model trigger_distance must be model_radius: %s")) % key)
+		return result
+	for item_raw in raw:
+		var item: Variant = {"file": item_raw} if item_raw is String else item_raw
+		if not item is Dictionary:
+			pack.errors.append(String(TranslationServer.translate("Invalid model variant entry: %s")) % key); continue
+		var relative := str(item.get("file", "")).replace("\\", "/")
+		var resolved := asset_folder.path_join(relative).simplify_path()
+		if relative.is_empty() or relative.is_absolute_path() or not resolved.begins_with(asset_folder + "/"):
+			pack.errors.append(String(TranslationServer.translate("Asset path must stay inside its mod folder: %s")) % key); continue
+		var extension := relative.get_extension().to_lower()
+		if protected and (not key.begins_with("model.") or extension != "scn"):
+			pack.errors.append(String(TranslationServer.translate("Protected assets must be preconverted model scenes: %s")) % key); continue
+		if extension not in (["scn"] if protected else ["glb", "dff"]):
+			pack.errors.append(String(TranslationServer.translate("Unsupported asset ID or file type: %s")) % key); continue
+		if not FileAccess.file_exists(resolved):
+			pack.errors.append(String(TranslationServer.translate("Missing asset file: %s")) % relative); continue
+		var scale: Variant = item.get("scale", entry.get("scale", 1.0))
+		if not (scale is float or scale is int) or not is_finite(float(scale)) or float(scale) <= 0.0:
+			pack.errors.append(String(TranslationServer.translate("Invalid model scale: %s")) % key); continue
+		var weight: Variant = item.get("weight", 1.0)
+		if not (weight is float or weight is int) or not is_finite(float(weight)) or float(weight) <= 0.0:
+			pack.errors.append(String(TranslationServer.translate("Invalid model variant weight: %s")) % key); continue
+		var axis := str(item.get("forward_axis", entry.get("forward_axis", "-Z" if extension in ["glb", "scn"] else "+Z")))
+		if axis not in ["+Z", "-Z"]:
+			pack.errors.append(String(TranslationServer.translate("forward_axis must be +Z or -Z: %s")) % key); continue
+		var parts: Variant = item.get("parts", entry.get("parts", {}))
+		if not parts is Dictionary: parts = {}
+		var material_textures := {}
+		var bindings: Variant = item.get("material_textures", entry.get("material_textures", {}))
+		if bindings is Dictionary:
+			for slot in bindings:
+				var texture_id := canonical_id(str(bindings[slot]))
+				if not str(slot).is_valid_int() or int(str(slot)) < 0 or not texture_id.begins_with("texture."):
+					pack.errors.append(String(TranslationServer.translate("Ignored invalid material texture binding: %s")) % str(slot)); continue
+				material_textures[str(slot)] = texture_id
+		var descriptor := {"id": asset_id, "path": resolved, "relative": relative, "pack": pack.id, "name": pack.name, "scale": float(scale), "weight": float(weight), "forward_axis": axis, "parts": parts.duplicate(), "material_textures": material_textures}
+		var trigger: Variant = item.get("trigger_distance", default_trigger)
+		if trigger == "model_radius": descriptor.trigger_distance = trigger
+		result.append(descriptor)
+	return result
 
 static func _read_scenery(value: Variant, folder: String, protected: bool = false) -> Dictionary:
 	if not value is Dictionary: return {}
@@ -296,6 +355,17 @@ static func candidates(id: String) -> Array:
 	var result: Array = layers.get(canonical_id(id), []).duplicate()
 	result.reverse()
 	return result
+
+static func model_variants(id: String) -> Array[Dictionary]:
+	for candidate in candidates(id):
+		var variants: Variant = candidate.get("variants", [])
+		if variants is Array and not variants.is_empty():
+			var result: Array[Dictionary] = []
+			for item in variants:
+				if item is Dictionary: result.append(item)
+			if not result.is_empty(): return result
+		return [candidate]
+	return []
 
 static func note(message: String) -> void:
 	if message not in runtime_warnings: runtime_warnings.append(message)

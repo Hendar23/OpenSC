@@ -61,10 +61,10 @@ func setup(folder: String, document: Dictionary, enabled: bool = true) -> void:
 			_thorium_template(entry,0)
 		elif entry.get("behavior","mine") == "salvage":
 			salvage_types[entry.id] = entry.duplicate(true)
-			_thorium_template(entry,0)
+			_prewarm_templates(entry,0)
 		elif entry.get("behavior","mine") == "rock":
 			rock_types[entry.id] = entry.duplicate(true)
-			_thorium_template(entry,0)
+			_prewarm_templates(entry,0)
 	var cache := {}
 	if not document.get("object_groups",[]).is_empty() or not thorium_types.is_empty():
 		explosion_frames = preload("res://mine_explosion.gd").load_frames(folder,cache)
@@ -95,10 +95,9 @@ func setup(folder: String, document: Dictionary, enabled: bool = true) -> void:
 				placements.append(center + offset)
 				continue
 			if definition.get("behavior","mine") in ["thorium","salvage","pearl","rock"]:
-				var body := _create_thorium(definition,0,pose)
+				var body := _create_thorium(definition,0,pose,Identity.authored(str(group.id),index))
 				if body != null:
 					body.set_meta("object_group",group.id)
-					Identity.assign_id(body,Identity.authored(str(group.id),index))
 				placements.append(center + offset)
 				continue
 			var mine := preload("res://floating_mine.gd").new(); mine.name = "Mine_%s_%d" % [group.id,index]
@@ -109,15 +108,20 @@ func setup(folder: String, document: Dictionary, enabled: bool = true) -> void:
 		template.free()
 	initial_thorium = snapshot()
 	mines.setup(self,types)
-static func appearance(definition: Dictionary, folder: String, cache: Dictionary = {}) -> Node3D:
+static func appearance(definition: Dictionary, folder: String, cache: Dictionary = {}, variant: Dictionary = {}) -> Node3D:
 	# A model.mine mod replaces the default billboard without needing a map edit.
 	var model_id := str(definition.model).to_lower().trim_prefix("model.")
-	if definition.appearance == "model" or not preload("res://mod_registry.gd").candidates("model." + model_id).is_empty():
-		var model := Document.load_model(str(definition.model),folder)
+	if definition.appearance == "model" or not variant.is_empty() or not preload("res://mod_registry.gd").candidates("model." + model_id).is_empty():
+		var model: Node3D = null
+		if not variant.is_empty():
+			model = Assets.load_model_descriptor(variant)
+			if model != null: preload("res://scenery_loader.gd").add_model_motion(model,model_id.to_upper())
+		else:
+			model = Document.load_model(str(definition.model),folder)
 		if model == null: return null
 		# Retail mine clumps are flat cards; only replacement 3D models rotate
 		# in world space. Preserve the actual selected mod's geometry.
-		var replacement := false
+		var replacement := not variant.is_empty()
 		for candidate in preload("res://mod_registry.gd").candidates("model."+model_id):
 			if candidate.path == model.get_meta("asset_source",""): replacement = true
 		if model_id in ["mine","hardmine"] and not replacement:
@@ -131,13 +135,17 @@ static func appearance(definition: Dictionary, folder: String, cache: Dictionary
 		if boxes.is_empty(): model.free(); return null
 		var bounds := boxes[0]
 		for box in boxes: bounds = bounds.merge(box)
-		var scale_factor := float(definition.size) / maxf(0.001,maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z)))
-		if definition.has("model_scale_percent"): scale_factor = float(definition.model_scale_percent) / 100.0
+		var variant_scale := float(variant.get("scale",1.0)) if not variant.is_empty() else 1.0
+		var scale_factor := (float(definition.size) * variant_scale) / maxf(0.001,maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z)))
+		if definition.has("model_scale_percent"): scale_factor = (float(definition.model_scale_percent) / 100.0) * variant_scale
 		var pivot := Node3D.new(); pivot.set_meta("diameter",maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z)) * scale_factor); pivot.add_child(model); model.scale *= scale_factor; model.position -= bounds.get_center() * scale_factor
-		for candidate in preload("res://mod_registry.gd").candidates("model." + model_id):
-			if candidate.path == model.get_meta("asset_source","") and candidate.get("trigger_distance","") == "model_radius":
-				pivot.set_meta("trigger_distance",float(definition.size) * 0.5)
-				break
+		if not variant.is_empty() and variant.get("trigger_distance","") == "model_radius":
+			pivot.set_meta("trigger_distance",float(definition.size) * variant_scale * 0.5)
+		else:
+			for candidate in preload("res://mod_registry.gd").candidates("model." + model_id):
+				if candidate.path == model.get_meta("asset_source","") and candidate.get("trigger_distance","") == "model_radius":
+					pivot.set_meta("trigger_distance",float(definition.size) * 0.5)
+					break
 		return pivot
 	var texture := Assets._load_texture(folder,str(definition.texture).trim_prefix("texture."),str(definition.mask).trim_prefix("texture."),cache)
 	if texture == null: return null
@@ -181,29 +189,64 @@ func _exploded(point: Vector3, damage: float, radius: float, force: float = 300.
 func _mine_damage(body: Node3D, raw: float, point: Vector3) -> void:
 	if is_instance_valid(body): preload("res://original_damage.gd").weapon(body,raw,point)
 
-func _thorium_template(definition: Dictionary, fragment: int) -> Node3D:
-	var key := JSON.stringify(definition).sha256_text() + ":" + str(fragment)
+func _model_variants(definition: Dictionary, fragment: int) -> Array[Dictionary]:
+	var empty: Array[Dictionary] = []
+	if fragment > 0: return empty
+	var model_id := str(definition.get("model","")).to_lower().trim_prefix("model.")
+	if model_id.is_empty(): return empty
+	var variants: Array[Dictionary] = preload("res://mod_registry.gd").model_variants("model." + model_id)
+	if variants.size() > 1: return variants
+	return empty
+
+func _variant_index(definition: Dictionary, fragment: int, identity: String) -> int:
+	var variants := _model_variants(definition,fragment)
+	if variants.size() <= 1: return -1
+	var total := 0.0
+	for item in variants: total += maxf(0.0001,float(item.get("weight",1.0)))
+	var digest := identity.sha256_buffer()
+	var sample := float(digest.decode_u32(0)) / 4294967296.0
+	var cursor := sample * total
+	for index in range(variants.size()):
+		cursor -= maxf(0.0001,float(variants[index].get("weight",1.0)))
+		if cursor < 0.0: return index
+	return variants.size() - 1
+
+func _prewarm_templates(definition: Dictionary, fragment: int) -> void:
+	var variants := _model_variants(definition,fragment)
+	if variants.size() > 1:
+		for index in range(variants.size()): _thorium_template(definition,fragment,index)
+	else:
+		_thorium_template(definition,fragment,-1)
+
+func _thorium_template(definition: Dictionary, fragment: int, variant_index: int = -1) -> Node3D:
+	var key := JSON.stringify(definition).sha256_text() + ":" + str(fragment) + (":" + str(variant_index) if variant_index >= 0 else "")
 	if not thorium_templates.has(key):
 		var appearance_stats := definition.duplicate(true)
+		var variant := {}
 		if fragment > 0:
 			appearance_stats.appearance = "model"
 			appearance_stats.model = definition.get("shard" + str(fragment),"SHARD" + str(fragment))
 			appearance_stats.model_scale_percent = definition.get("shard_scale_percent",100.0)
-		var template := appearance(appearance_stats,asset_folder)
+		elif variant_index >= 0:
+			var variants := _model_variants(definition,fragment)
+			if variant_index < variants.size(): variant = variants[variant_index]
+		var template := appearance(appearance_stats,asset_folder,{},variant)
+		if template == null and not variant.is_empty(): template = appearance(appearance_stats,asset_folder)
 		if template == null: return null
 		preload("res://natural_light.gd").new().attach(template)
 		thorium_templates[key] = template
 	return thorium_templates[key]
 
-func _create_thorium(definition: Dictionary, fragment: int, pose: Transform3D) -> RigidBody3D:
-	var template := _thorium_template(definition,fragment)
+func _create_thorium(definition: Dictionary, fragment: int, pose: Transform3D, identity: String = "") -> RigidBody3D:
+	var resolved_id := identity if Identity.valid(identity) else Identity.generated()
+	var template := _thorium_template(definition,fragment,_variant_index(definition,fragment,resolved_id))
 	if template == null: return null
 	var body: RigidBody3D = DisabledMinelayer.new() if definition.get("id","") == "rescued_minelayer" else Rock.new() if definition.get("behavior","") == "rock" else Pearl.new() if definition.get("behavior","") == "pearl" else Salvage.new() if definition.get("behavior","") == "salvage" else Thorium.new()
 	if body is DisabledMinelayer:
 		var mission: Node = get_tree().get_first_node_in_group("mission_runtime")
 		if mission != null: body.game = mission.game
 	body.setup(definition,template.duplicate(),fragment,surface_height,simulating)
-	Identity.assign_id(body)
+	Identity.assign_id(body,resolved_id)
 	add_child(body); body.transform = pose
 	if body is Thorium: body.shattered.connect(_shatter.call_deferred)
 	return body
@@ -316,9 +359,8 @@ func restore_snapshot(entries: Array) -> void:
 				clam.restore_state(entry.clam_state,float(entry.stats.get("pearl_height",Definitions.CLAM.pearl_height)))
 			continue
 		var definition: Dictionary = rock_types.get(str(entry.stats.id),pearl_types.get(str(entry.stats.id),salvage_types.get(str(entry.stats.id),thorium_types.get(str(entry.stats.id),entry.stats))))
-		var body := _create_thorium(definition,int(entry.shard),Document.decode(entry.pose))
+		var body := _create_thorium(definition,int(entry.shard),Document.decode(entry.pose),identity)
 		if body != null:
-			Identity.assign_id(body,identity)
 			for key in ["object_group","source_entity_id"]:
 				if entry.has(key): body.set_meta(key,entry[key])
 			if entry.has("delivery_city"):

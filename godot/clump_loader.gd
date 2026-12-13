@@ -23,7 +23,11 @@ static func texture_dependencies(folder: String, names: Array) -> Array:
 
 static func replacement_dependencies(id: String) -> Array:
 	var result: Array = []
-	for entry in Mods.candidates(id): result.append([entry, Cache.fingerprint(entry.path)])
+	for entry in Mods.candidates(id):
+		result.append([entry, Cache.fingerprint(entry.path)])
+		for variant in entry.get("variants", []):
+			if variant is Dictionary and variant.has("path"):
+				result.append([str(variant.path), Cache.fingerprint(str(variant.path))])
 	return result
 
 static func conversion_key(kind: String, path: String, options: Variant = null) -> String:
@@ -63,6 +67,17 @@ static func load_clump(path: String, names: PackedStringArray = PackedStringArra
 			return loaded
 		Mods.note(String(TranslationServer.translate("%s: could not load %s; using the next replacement or original.")) % [replacement.name, replacement.id])
 	return _load_legacy(path, names, include_morphs)
+
+static func load_model_descriptor(descriptor: Dictionary, names: PackedStringArray = PackedStringArray(), include_morphs: bool = false) -> Node3D:
+	var path := str(descriptor.get("path", ""))
+	if path.is_empty(): return null
+	var loaded: Node3D = Modern.load_model(path, descriptor) if Modern.supports(path) else _load_legacy(path, names, include_morphs)
+	if loaded != null:
+		if path.get_extension().to_lower() == "dff": loaded.scale *= float(descriptor.get("scale", 1.0))
+		loaded.set_meta("asset_mod", descriptor.get("name", ""))
+		loaded.set_meta("asset_source", path)
+		loaded.set_meta("asset_id", str(descriptor.get("id", "")))
+	return loaded
 
 static func _load_legacy(path: String, names: PackedStringArray = PackedStringArray(), include_morphs: bool = false) -> Node3D:
 	var cache_key := conversion_key("clump", path, [names, include_morphs])

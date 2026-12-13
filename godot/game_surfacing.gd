@@ -4,6 +4,7 @@ extends RefCounted
 const Motion = preload("res://surface_motion.gd")
 const Coast = preload("res://surface_coast.gd")
 const Runoff = preload("res://canopy_runoff.gd")
+const Wake = preload("res://surface_wake.gd")
 const HAZE_DISTANCE := 148.0
 const DAY_HORIZON := Color(0.78, 0.87, 0.91)
 const NIGHT_HORIZON := Color(0.018, 0.033, 0.068)
@@ -20,6 +21,7 @@ var chase_lens: CameraAttributesPractical
 var ambience: AudioStreamPlayer
 var sound_exposure := 0.0
 var runoff: Runoff
+var wake := Wake.new()
 var whiteout: ColorRect
 var first_person_above := false
 var glass_above := false
@@ -139,6 +141,7 @@ func _reset_presentation() -> void:
 	drain_time = 30.0
 	flash_remaining = 0.0
 	sound_exposure = 0.0
+	wake.reset(sea)
 	if is_instance_valid(whiteout): whiteout.hide()
 	if is_instance_valid(ambience): ambience.stop()
 	if is_instance_valid(game.camera): _set_view(game.camera, false, false, false)
@@ -176,6 +179,19 @@ func update_live(delta: float) -> void:
 	if is_instance_valid(whiteout):
 		whiteout.visible = game.first_person and flash_remaining > 0.0
 		whiteout.color.a = smoothstep(0.0, 0.255, flash_remaining)
+	var origin := pose.origin
+	var heading := -pose.basis.z
+	var hull_clearance := absf(origin.y - Motion.height(origin, pilot.surface_height, sample_time))
+	var contact := 1.0 - smoothstep(0.17, 0.44, hull_clearance)
+	wake.update(
+		Vector2(origin.x, origin.z),
+		Vector2(heading.x, heading.z),
+		Vector2(pilot.linear_velocity.x, pilot.linear_velocity.z),
+		contact,
+		sample_time,
+		delta,
+		sea
+	)
 	if view_above: _update_water(pose, sample_time)
 	_set_view(camera, view_above, game.first_person, game.first_person and afloat and view_above)
 	_update_audio(delta, afloat and view_above)
@@ -184,7 +200,9 @@ func update_photo(camera: Camera3D, sample_time: float, hull: Transform3D) -> vo
 	if not is_instance_valid(ocean) or not game.pilot.surfacing_enabled: return
 	if is_instance_valid(whiteout): whiteout.hide()
 	var above: bool = camera.global_position.y > Motion.height(camera.global_position, game.pilot.surface_height, sample_time)
-	if above: _update_water(hull, sample_time)
+	if above:
+		_update_water(hull, sample_time)
+		wake.apply_at_time(sample_time, sea)
 	_set_view(camera, above, false, false)
 
 func _set_view(camera: Camera3D, above: bool, first_person: bool, cap_waves: bool) -> void:

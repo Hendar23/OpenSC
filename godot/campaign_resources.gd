@@ -51,12 +51,11 @@ static func _restore_starting_coins(game: Node) -> void:
 	if not existing:
 		var created: Array[Node] = []
 		for entry in entries:
-			var body: Node = population._create_thorium(entry.stats,0,preload("res://map_document.gd").decode(entry.pose))
+			var body: Node = population._create_thorium(entry.stats,0,preload("res://map_document.gd").decode(entry.pose),str(entry.get("entity_id","")))
 			if body == null:
 				for node in created: node.free()
 				return
 			body.set_meta("object_group",entry.object_group)
-			preload("res://entity_identity.gd").assign_id(body,entry.entity_id)
 			created.append(body)
 	events["tin_can_coins"] = true
 	missions["world_events"] = events
