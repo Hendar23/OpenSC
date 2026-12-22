@@ -3,7 +3,7 @@ const Bindings = preload("res://input_bindings.gd")
 
 const BMP = preload("res://legacy_bmp.gd")
 const Mods = preload("res://mod_registry.gd")
-const DISCORD_URL := "https://discord.gg/drky2beUu"
+const DISCORD_URL := "https://discord.gg/TdFWkmKrUr"
 var link_opener: Callable = OS.shell_open
 const TITLE_PATH := "res://game_assets/ui/title.png"
 const TITLE_TEXTURE: Texture2D = preload(TITLE_PATH)

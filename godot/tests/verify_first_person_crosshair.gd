@@ -34,7 +34,7 @@ func run() -> void:
 	var opened: Array[String] = []
 	game.front_end.link_opener = func(url: String) -> Error: opened.append(url); return OK
 	game.front_end._activate_button("discord")
-	check(opened == ["https://discord.gg/drky2beUu"],"Discord button opens exactly the approved invite")
+	check(opened == ["https://discord.gg/TdFWkmKrUr"],"Discord button opens exactly the approved invite")
 	var order: Array[String] = game.front_end._visible_button_order()
 	check(order.find("discord") == order.find("mods") + 1,"Discord sits directly below Mods")
 	game.front_end.gameplay_menu.fmvs_enabled = false
